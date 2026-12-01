@@ -8,6 +8,7 @@ import { z } from "zod";
 import { COUNTRY_CODES } from "../config/currencies.config";
 import { GST_STATE_CODES } from "../config/gstStates.config";
 import { normalizeTaxId, taxIdProblem } from "../utils/taxId";
+import { moneyField } from "./product.validator";
 
 const isValidTimezone = (value: string): boolean => {
   try {
@@ -137,6 +138,21 @@ const phase4aStoreFields = {
     .strict({ message: "Unknown receipt field. Only headerText and footerText can be set." })
     .optional()
     .openapi({ description: "Free text printed at the top and bottom of this store's receipts. null clears a field." }),
+  // Phase 4b (contract): refused with VALIDATION_FAILED until the 4b implementation ships.
+  cashSettings: z
+    .object({
+      tolerance: moneyField(
+        "A closing count within this much of the expected cash (either way) is `balanced`; beyond it, `over` or `short`. Default 0.",
+        "0.500"
+      ).optional(),
+      payOutLimit: moneyField("Most one pay-out may be. \"0\" (the default) means no limit.", "25.000").optional(),
+    })
+    .strict({ message: "Unknown cashSettings field. Only tolerance and payOutLimit can be set." })
+    .optional()
+    .openapi({
+      description:
+        "Phase 4b. The store's cash drawer rules. Send only what changes. The drawer limit is per register (`drawerLimit` on the register).",
+    }),
 };
 
 /**
@@ -201,7 +217,7 @@ export const updateStoreSchema = z
   })
   .strict({
     message:
-      "Unknown or immutable field. Only name, address, countryCode, timezone, legalName, legalNameAr, taxRegistrationNumber, phone, email, invoicePrefix and receipt can be updated.",
+      "Unknown or immutable field. Only name, address, countryCode, timezone, legalName, legalNameAr, taxRegistrationNumber, phone, email, invoicePrefix, receipt and cashSettings can be updated.",
   })
   .refine((body) => Object.keys(body).length > 0, {
     message: "At least one field must be provided.",

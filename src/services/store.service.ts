@@ -21,6 +21,7 @@ import { taxIdProblem } from "../utils/taxId";
 import { logger } from "../config/logger.config";
 import { getRequestContext, runWithStoreContext } from "../utils/requestContext";
 import type { CreateStoreInput, UpdateStoreInput } from "../validators/store.validator";
+import { refuseUntilImplemented } from "../utils/contractPreview";
 
 export interface ListStoresInput {
   page?: number;
@@ -138,6 +139,7 @@ export async function createStore(
   input: CreateStoreInput,
   actorUserId: string
 ) {
+  refuseUntilImplemented("Phase 4b", { cashSettings: input.cashSettings });
   const code = input.code.trim().toUpperCase();
 
   const existing = await Store.findOne({ organizationId, code });
@@ -255,6 +257,7 @@ export async function updateStore(
   input: UpdateStoreInput,
   actorUserId: string
 ) {
+  refuseUntilImplemented("Phase 4b", { cashSettings: input.cashSettings });
   const store = (await Store.findOne({ _id: storeId, organizationId })) as StoreDocument | null;
   if (!store) {
     throw new ApiError(404, "Store not found.");

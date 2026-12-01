@@ -79,6 +79,12 @@ const objectId = (example: string, description?: string) =>
 
 const isoDate = (example: string) => z.string().datetime().openapi({ example });
 
+const money = (example: string | null, description?: string) =>
+  z.string().openapi({
+    description: description ?? "Decimal string at the organization's currency decimals.",
+    example: example as string,
+  });
+
 export const StoreAccessSchema = z
   .object({
     _id: objectId("665f1c2e8a4b3c0012ab3500"),
@@ -463,6 +469,13 @@ export const StoreSchema = z
         headerText: z.string().nullable().openapi({ example: "Welcome to Sharma Store" }),
         footerText: z.string().nullable().openapi({ example: "Exchange within 7 days with this receipt." }),
       }),
+    cashSettings: z
+      .object({
+        tolerance: money("0.500", "A closing count within this much of expected (either way) is `balanced`. \"0.000\" by default."),
+        payOutLimit: money("25.000", "Most one pay-out may be. \"0.000\" (the default) means no limit."),
+      })
+      .optional()
+      .openapi({ description: "Phase 4b: returned once the 4b implementation ships." }),
     isActive: z.boolean().openapi({ example: true }),
     isDelete: z.boolean().openapi({ example: false }),
     createdAt: isoDate("2026-05-01T09:30:00.000Z"),
@@ -574,12 +587,6 @@ export const CategoryDataSchema = z.object({ category: CategorySchema }).openapi
 export const CategoryListDataSchema = z
   .object({ categories: z.array(CategorySchema) })
   .openapi("CategoryListData");
-
-const money = (example: string | null, description?: string) =>
-  z.string().openapi({
-    description: description ?? "Decimal string at the organization's currency decimals.",
-    example: example as string,
-  });
 
 export const ProductBarcodesSchema = z
   .object({
@@ -1804,12 +1811,29 @@ export const RegisterSchema = z
     storeId: objectId("665f1c2e8a4b3c0012ab3400"),
     name: z.string().openapi({ example: "Counter 2" }),
     isActive: z.boolean().openapi({ example: true }),
+    drawerLimit: money("300.000", "Phase 4b. Expected cash above this shows `drawerOverLimit` on the shift. \"0.000\" means no limit.").optional(),
+    lastClosingCash: money(
+      "182.500",
+      "Phase 4b. The counted cash of this register's last closed shift; the till pre-fills the next opening float with it. null before the first close."
+    )
+      .nullable()
+      .optional(),
+    currentShift: z
+      .object({
+        id: objectId("665f1c2e8a4b3c0012ab4500"),
+        status: z.enum(["open", "on_break"]).openapi({ example: "open" }),
+        cashier: z.object({ id: objectId("665f1c2e8a4b3c0012ab1100"), name: z.string().openapi({ example: "Ahmed Ali" }) }),
+        openedAt: isoDate("2026-12-01T05:00:00.000Z"),
+      })
+      .nullable()
+      .optional()
+      .openapi({ description: "Phase 4b. The shift running on this register, so the picker can show it as busy. null when free." }),
     createdAt: isoDate("2026-11-21T08:00:00.000Z"),
     updatedAt: isoDate("2026-11-21T08:00:00.000Z"),
   })
   .openapi("Register", {
     description:
-      "One till in a store. 4b adds the register's cash settings (opening float, drawer limit) and its current shift; read the object as open-ended.",
+      "One till in a store. The Phase 4b fields (`drawerLimit`, `lastClosingCash`, `currentShift`) are returned once the 4b implementation ships.",
   });
 
 export const RegisterDataSchema = z.object({ register: RegisterSchema }).openapi("RegisterData");
@@ -1974,3 +1998,156 @@ export const TillItemListDataSchema = z
     pagination: PaginationSchema,
   })
   .openapi("TillItemListData");
+
+// ---------- Shifts and the cash drawer (Phase 4b) ----------
+
+const PersonRefSchema = z
+  .object({
+    id: objectId("665f1c2e8a4b3c0012ab1100"),
+    name: z.string().openapi({ example: "Ahmed Ali" }),
+  })
+  .openapi("PersonRef");
+
+export const ShiftBreakSchema = z
+  .object({
+    id: objectId("665f1c2e8a4b3c0012ab4510"),
+    type: z.enum(["lunch", "prayer", "short", "personal"]).openapi({ example: "prayer" }),
+    startedAt: isoDate("2026-12-01T09:00:00.000Z"),
+    endedAt: isoDate("2026-12-01T09:12:00.000Z").nullable().openapi({ description: "null while the break is running." }),
+    durationMinutes: z.number().int().openapi({
+      description: "Whole minutes, at least 1 once ended; 0 while running.",
+      example: 12,
+    }),
+  })
+  .openapi("ShiftBreak");
+
+export const CashCountSchema = z
+  .object({
+    id: objectId("665f1c2e8a4b3c0012ab4520"),
+    kind: z.enum(["opening", "mid", "close"]).openapi({ example: "close" }),
+    countedCash: money("182.500"),
+    lines: z
+      .array(z.object({ value: money("20.000"), quantity: z.number().int().openapi({ example: 7 }) }))
+      .openapi({ description: "The note-by-note count, highest value first. Empty when only a total was entered." }),
+    countedBy: PersonRefSchema,
+    countedAt: isoDate("2026-12-01T13:00:00.000Z"),
+    notes: z.string().nullable().openapi({ example: null as unknown as string }),
+  })
+  .openapi("CashCount");
+
+export const CashMovementSchema = z
+  .object({
+    _id: objectId("665f1c2e8a4b3c0012ab4530"),
+    id: objectId("665f1c2e8a4b3c0012ab4530"),
+    number: z.string().openapi({ description: "Organization-wide: CM-00001, CM-00002, …", example: "CM-00042" }),
+    shiftId: objectId("665f1c2e8a4b3c0012ab4500"),
+    storeId: objectId("665f1c2e8a4b3c0012ab3400"),
+    registerId: objectId("665f1c2e8a4b3c0012ab4200"),
+    type: z.enum(["pay_in", "pay_out", "drop"]).openapi({ example: "pay_out" }),
+    amount: money("12.000", "Always positive; the type says which way the cash went."),
+    reason: z.string().openapi({ example: "petty_cash" }),
+    note: z.string().nullable().openapi({ example: "Milk and sugar for the staff room." }),
+    reference: z.string().nullable().openapi({ example: "PCV-0042" }),
+    recordedBy: PersonRefSchema,
+    createdAt: isoDate("2026-12-01T10:30:00.000Z"),
+  })
+  .openapi("CashMovement", {
+    description: "Final once saved. A mistake is fixed with an opposite movement (e.g. a `pay_in` with reason `correction`).",
+  });
+
+const ShiftCashSchema = z
+  .object({
+    opening: money("50.000", "The opening float."),
+    salesCash: money("150.000", "Cash taken by sales (after cash rounding, net of change). \"0.000\" until 4c."),
+    refundsCash: money("5.000", "Cash paid back by returns and voids. \"0.000\" until 4d."),
+    payIns: money("0.000"),
+    payOuts: money("12.000"),
+    drops: money("0.000"),
+    expected: money(
+      "183.000",
+      "opening + salesCash − refundsCash + payIns − payOuts − drops. **null while hidden** (blind close): on a running shift, for a caller without `shift:read`."
+    ).nullable(),
+    counted: money("182.500", "The closing count. null until the shift is closed.").nullable(),
+    variance: money("-0.500", "counted − expected, signed. null until closed (and while expected is hidden).").nullable(),
+    varianceStatus: z.enum(["balanced", "over", "short"]).nullable().openapi({
+      description: "Against the store's `cashSettings.tolerance`, kept as it was at close. null until closed.",
+      example: "short",
+    }),
+  })
+  .openapi("ShiftCash");
+
+const shiftCore = {
+  _id: objectId("665f1c2e8a4b3c0012ab4500"),
+  id: objectId("665f1c2e8a4b3c0012ab4500"),
+  organizationId: objectId("665f1c2e8a4b3c0012ab3300"),
+  storeId: objectId("665f1c2e8a4b3c0012ab3400"),
+  register: PersonRefSchema.openapi({ description: "The register: id and its current name.", example: { id: "665f1c2e8a4b3c0012ab4200", name: "Counter 2" } }),
+  cashier: PersonRefSchema.openapi({ description: "Who opened (owns) the shift, with the name as it was at open." }),
+  date: z.string().openapi({ description: "The store's local date the shift opened (YYYY-MM-DD).", example: "2026-12-01" }),
+  status: z.enum(["open", "on_break", "closed"]).openapi({ example: "closed" }),
+  openedAt: isoDate("2026-12-01T05:00:00.000Z"),
+  closedAt: isoDate("2026-12-01T13:00:00.000Z").nullable(),
+  closedBy: PersonRefSchema.nullable().openapi({ description: "Who closed it. Differs from `cashier` on a force close by a manager." }),
+  forceClosed: z.boolean().openapi({ description: "Closed by someone other than the cashier.", example: false }),
+  breaks: z.array(ShiftBreakSchema).openapi({ description: "Oldest first. At most one is running (the shift is then `on_break`)." }),
+  totalBreakMinutes: z.number().int().openapi({ example: 42 }),
+  netWorkMinutes: z.number().int().openapi({ description: "From open to close (or now) minus breaks.", example: 438 }),
+  transactionCount: z.number().int().openapi({ description: "Sales and returns rung on this shift. 0 until 4c.", example: 0 }),
+  totalSales: money("150.000", "Gross sales total. \"0.000\" until 4c."),
+  totalRefunds: money("5.000", "Returns and voids. \"0.000\" until 4d."),
+  netSales: money("145.000"),
+  salesByMethod: z
+    .object({
+      cash: money("150.000"),
+      card: money("0.000"),
+      wallet: money("0.000"),
+      bank_transfer: money("0.000"),
+    })
+    .openapi({ description: "Net taken per payment method (the fixed set; `wallet` is labelled UPI in India). All \"0.000\" until 4c." }),
+  cash: ShiftCashSchema,
+  drawerOverLimit: z.boolean().openapi({
+    description: "True while a running shift's expected cash is above the register's `drawerLimit`: the till prompts a drop. Always false when there is no limit or the shift is closed.",
+    example: false,
+  }),
+  notes: z
+    .object({
+      opening: z.string().nullable().openapi({ example: "Float handed over by Ahmed." }),
+      closing: z.string().nullable().openapi({ example: null as unknown as string }),
+    })
+    .openapi({ description: "Notes typed at open and at close." }),
+};
+
+export const ShiftSummarySchema = z.object(shiftCore).openapi("ShiftSummary", {
+  description: "A shift as listed. `GET` of one shift adds its counts and cash movements.",
+});
+
+export const ShiftSchema = z
+  .object({
+    ...shiftCore,
+    counts: z.array(CashCountSchema).openapi({ description: "Opening, mid and close counts, oldest first." }),
+    cashMovements: z.array(CashMovementSchema).openapi({ description: "Pay-ins, pay-outs and drops, oldest first." }),
+  })
+  .openapi("Shift");
+
+export const ShiftDataSchema = z.object({ shift: ShiftSchema }).openapi("ShiftData");
+
+export const CurrentShiftDataSchema = z
+  .object({
+    shift: ShiftSchema.nullable().openapi({ description: "The caller's running shift (open or on_break) in any store, or null." }),
+  })
+  .openapi("CurrentShiftData");
+
+export const ShiftListDataSchema = z
+  .object({
+    shifts: z.array(ShiftSummarySchema).openapi({ description: "Newest opened first." }),
+    pagination: PaginationSchema,
+  })
+  .openapi("ShiftListData");
+
+export const CashMovementDataSchema = z
+  .object({ cashMovement: CashMovementSchema, shift: ShiftSummarySchema.openapi({ description: "The shift with its cash figures after the movement." }) })
+  .openapi("CashMovementData");
+
+export const CashCountDataSchema = z
+  .object({ count: CashCountSchema, shift: ShiftSummarySchema })
+  .openapi("CashCountData");

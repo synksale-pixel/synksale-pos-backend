@@ -10,6 +10,9 @@ export type PermissionKey =
   | "sale:create"
   | "sale:void"
   | "sale:refund"
+  // Shifts and the cash drawer
+  | "shift:read"
+  | "shift:manage"
   // Customers
   | "customer:read"
   | "customer:create"
@@ -78,6 +81,24 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
     key: "sale:refund",
     label: "Process Refunds",
     category: "Sales",
+    minScope: "store",
+  },
+
+  // ===== Shifts and the cash drawer (Phase 4b) =====
+  {
+    // Every shift of the store, with its expected cash and variance. A cashier without it sees
+    // only their own shifts, and their own open shift's expected cash stays hidden until they
+    // submit the closing count (blind close).
+    key: "shift:read",
+    label: "View All Shifts and Cash Sessions",
+    category: "Shifts",
+    minScope: "store",
+  },
+  {
+    // Acting on another cashier's shift: force close, cash movements and counts on it.
+    key: "shift:manage",
+    label: "Close Others' Shifts and Manage Their Cash",
+    category: "Shifts",
     minScope: "store",
   },
 

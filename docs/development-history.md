@@ -2514,3 +2514,91 @@ Testing: `tests/integration/till.test.ts` (18) covers the lookup (shape, per-sto
 SKU, not found, inactive product and variant with meta), the item list (active only, search,
 category with subcategories, paging, pricesIncludeTax, zero-rated), no costs, and access.
 `phase4a2Contract.test.ts` dropped its 404 preview test. 1552 tests pass.
+
+---
+
+## 🧾 Sales — Phase 4b contract (shifts and the cash drawer: validators + Swagger, no endpoints yet)
+
+The **Shifts** endpoints are documented in Swagger with a "contract preview" note and return 404
+until implemented:
+
+- `POST /stores/{storeId}/shifts` (open), `GET /stores/{storeId}/shifts` (list), `GET /shifts/current`
+- `GET /stores/{storeId}/shifts/{shiftId}`, `POST …/{shiftId}/breaks`, `POST …/{shiftId}/breaks/end`,
+  `POST …/{shiftId}/close`, `POST …/{shiftId}/counts`, `POST …/{shiftId}/cash-movements`
+
+Built on Phase 4 decision 4 (an open shift is required to sell) and the 19 November frontend
+review: B (breaks), C (blind close), D (store cash settings), the cash drawer fields and the
+"cash sessions are the shift list" correction.
+
+### Shifts
+
+1. A shift is one cashier on one register: `openingCash` (pre-filled by the till from the
+   register's new `lastClosingCash`) and an optional note-by-note `openingCount`. **One running
+   shift per register and one per cashier** in the whole organization (`REGISTER_BUSY` with the
+   other shift and cashier, `SHIFT_ALREADY_OPEN` with the caller's shift). Register must be
+   active (`REGISTER_INACTIVE`). No `Idempotency-Key`: a retried open gets
+   `SHIFT_ALREADY_OPEN` with the id.
+2. **Breaks:** `lunch | prayer | short | personal`. `on_break` blocks selling (4c
+   `SHIFT_ON_BREAK`), cash movements and counts. Only the shift's own cashier starts and ends
+   them.
+3. **Close:** `countedCash` with an optional `count`. The count lines must add up
+   (`COUNT_TOTAL_MISMATCH` with `meta.countTotal`). The response reveals expected, variance and
+   `varianceStatus` (`balanced | over | short` against the store's tolerance, kept as it was
+   at close). Closing during a break ends the break. A manager with `shift:manage` can **force
+   close** another cashier's shift (`closedBy`, `forceClosed: true`).
+4. **Blind close:** while a shift runs, `cash.expected` / `cash.variance` are null for a caller
+   without `shift:read`.
+5. `GET /shifts/current` returns the caller's running shift in any store (or null), so the till
+   no longer has to keep it in localStorage.
+6. The list serves Shift Management, Cash Sessions (`status=closed`, `variance`, `from`, `to`
+   as the store's local days) and the float pre-fill. Without `shift:read` a caller sees only
+   their own shifts. The daily totals report stays in 4e.
+7. Shift figures: `transactionCount`, `totalSales`, `totalRefunds`, `netSales`,
+   `salesByMethod` (`cash | card | wallet | bank_transfer`, decision A), all zero until 4c, and
+   `cash` with the 4e report's names (`opening, salesCash, refundsCash, payIns, payOuts, drops,
+   expected, counted, variance`). `drawerOverLimit` prompts a drop.
+
+### Cash drawer
+
+8. **Movements:** `pay_in` (change_float, from_safe, correction, other), `pay_out` (petty_cash,
+   supplier, refund_outside, staff, other), `drop` (to_safe, bank_deposit, other); `other` needs
+   a `note`. Numbered `CM-00001` across the organization. Final once saved; fixed by an opposite
+   movement. `Idempotency-Key` required (money moves). Refused: a pay-out above the store's
+   `payOutLimit` (`PAY_OUT_LIMIT_EXCEEDED`), a pay-out or drop above the expected drawer cash
+   (`INSUFFICIENT_DRAWER_CASH`; `meta.available` only for `shift:read`).
+9. **Counts:** `opening` (with open), `mid` (`POST …/counts`, recorded only) and `close`. Lines
+   are `{ value, quantity }`, each value once, at most 30; the frontend owns the denomination
+   list.
+10. **Settings:** store `cashSettings: { tolerance, payOutLimit }` and register `drawerLimit`
+    (per register, as the review corrected; "0" means none), under `store:configure`. Both are
+    in the validators now and refused with `VALIDATION_FAILED` ("arrives with the Phase 4b
+    implementation") until stored. Register responses gain `drawerLimit`, `lastClosingCash` and
+    `currentShift` (busy registers in the picker).
+
+### Permissions
+
+11. `shift:read` (store scope): every shift of the store with expected cash and variance.
+    store_manager and accountant; org_admin from the catalog.
+12. `shift:manage` (store scope): force close, cash movements and counts on another cashier's
+    shift. store_manager; org_admin from the catalog. Cashiers get neither, so their close is
+    blind. Run `npm run sync:system-roles` (part of `npm run migrate`) on deploy.
+
+- **Error codes:** new `SHIFT_NOT_FOUND`, `SHIFT_ALREADY_OPEN`, `SHIFT_CLOSED`, `SHIFT_ON_BREAK`,
+  `SHIFT_NOT_ON_BREAK`, `REGISTER_BUSY`, `REGISTER_INACTIVE`, `COUNT_TOTAL_MISMATCH`,
+  `PAY_OUT_LIMIT_EXCEEDED`, `INSUFFICIENT_DRAWER_CASH`. `REGISTER_HAS_OPEN_SHIFT` and
+  `REGISTER_IN_USE` (4a-2) take effect.
+
+### For the 4b implementation
+
+- `Shift` model (organization and store scoped) with an `isOpen` flag and two unique partial
+  indexes on it: `{registerId}` and `{organizationId, cashierId}`. Open runs `claimRegister`
+  (`$inc shiftCount` on an active register) in the same transaction.
+- Store the cash figures as minor units on the shift and `$inc` them in the movement's
+  transaction (4c/4d will `$inc` sales and refunds the same way), so expected cash is never
+  re-summed. `CashMovement` collection with a `cash_movement` counter.
+- Register `drawerLimit` (minor units, 0 default); `lastClosingCash` and `currentShift`
+  written on close and open. Store `cashSettings` (minor units). Remove the
+  `refuseUntilImplemented` calls.
+
+Testing: `shiftValidator.test.ts` (13) and `phase4bContract.test.ts` (7: role seeding and sync,
+cash settings refused, Swagger paths and schemas). 1572 tests pass.

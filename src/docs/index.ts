@@ -21,5 +21,6 @@ import "./vendorReturn.openapi";
 import "./register.openapi";
 import "./customer.openapi";
 import "./till.openapi";
+import "./shift.openapi";
 import "./platformAuth.openapi";
 import "./platformOrganization.openapi";
