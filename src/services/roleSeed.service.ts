@@ -39,6 +39,10 @@ const DEFAULT_ROLE_TEMPLATES: DefaultRoleTemplate[] = [
       "sale:create",
       "sale:void",
       "sale:refund",
+      // Shifts (Phase 4b): sees every shift's cash, force-closes a shift left open and records
+      // cash movements and counts on other cashiers' shifts.
+      "shift:read",
+      "shift:manage",
       // Customers (Phase 4a-2): looks them up, adds them, fixes typos and imports lists.
       "customer:read",
       "customer:create",
@@ -78,6 +82,8 @@ const DEFAULT_ROLE_TEMPLATES: DefaultRoleTemplate[] = [
       "report:view_org",
       "report:view_store",
       "sale:refund",
+      // Cash sessions: expected, counted and variance per shift (Phase 4b).
+      "shift:read",
       // B2B customers' tax numbers, for full tax invoices and reports (4a-2).
       "customer:read",
       "tax:manage",

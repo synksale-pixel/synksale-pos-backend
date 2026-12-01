@@ -11,6 +11,7 @@ import { Register, RegisterDocument, DEFAULT_REGISTER_NAME, registerNameKey } fr
 import { ApiError } from "../utils/ApiError";
 import { logger } from "../config/logger.config";
 import type { CreateRegisterInput, UpdateRegisterInput } from "../validators/register.validator";
+import { refuseUntilImplemented } from "../utils/contractPreview";
 
 function notFound(): ApiError {
   return ApiError.coded(404, "REGISTER_NOT_FOUND", "Register not found.", [{ field: "registerId", code: "REGISTER_NOT_FOUND" }]);
@@ -71,6 +72,7 @@ export async function getRegister(organizationId: string, storeId: string, regis
 }
 
 export async function createRegister(organizationId: string, storeId: string, input: CreateRegisterInput, actorUserId: string) {
+  refuseUntilImplemented("Phase 4b", { drawerLimit: input.drawerLimit });
   if (await nameExists(organizationId, storeId, input.name)) throw nameTaken(input.name);
 
   const register = new Register({
@@ -98,6 +100,7 @@ export async function updateRegister(
   input: UpdateRegisterInput,
   actorUserId: string
 ) {
+  refuseUntilImplemented("Phase 4b", { drawerLimit: input.drawerLimit });
   const register = await findRegisterOrThrow(organizationId, storeId, registerId);
 
   if (input.name !== undefined && registerNameKey(input.name) !== register.nameKey) {
