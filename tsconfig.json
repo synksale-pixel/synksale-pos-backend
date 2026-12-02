@@ -1,10 +1,8 @@
 {
   "compilerOptions": {
     /* Base Options */
-    "ignoreDeprecations": "5.0" /* Silence deprecation warnings */,
     "target": "ES2022" /* Specify ECMAScript target version */,
     "module": "CommonJS" /* Specify module code generation */,
-    "moduleResolution": "node" /* Resolve modules using Node.js style */,
     "lib": [
       "ES2022"
     ] /* Specify library files to be included in the compilation */,
@@ -12,10 +10,6 @@
     /* Directories and Paths */
     "rootDir": "./src" /* Specify the root folder of input files */,
     "outDir": "./dist" /* Redirect output structure to the directory */,
-    "baseUrl": "./" /* Base directory to resolve non-absolute module names */,
-    "paths": {
-      "@/*": ["src/*"] /* Set path aliases for cleaner imports */
-    },
 
     /* Strict Type-Checking Options */
     "strict": true /* Enable all strict type-checking options */,
