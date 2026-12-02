@@ -1,17 +1,34 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import express, { Request, Response, NextFunction } from "express";
+import express, { Request, Response } from "express";
 import helmet from "helmet";
 import cors from "cors";
 import { env } from "./config/env.config";
-import { ApiError } from "./utils";
+import requestIdMiddleware from "./middleware/requestId.middleware";
+import requestLogger from "./middleware/requestLogger.middleware";
+import v1Router from "./routes/v1";
+import swaggerUi from "swagger-ui-express";
+import { generateOpenApiDocument } from "./config/openapi.config";
+import {
+  notFoundHandler,
+  globalErrorHandler,
+} from "./middleware/errorHandler.middleware";
 
 // Initialize the Express application
 const app = express();
 
-/**
- * Global Middlewares
- */
+// ===== Request Context (must be first) =====
+app.use(requestIdMiddleware);
 
+// ===== Body Parsers =====
+// Body parsers: parse incoming JSON & urlencoded payloads
+// Limit payloads to 10mb to protect against malicious massive payloads (Denial of Service)
+app.use(express.json({ limit: "10mb" }));
+app.use(express.urlencoded({ extended: true, limit: "10mb" }));
+
+// ===== Request Logging =====
+// Request logging middleware - piped to Winston (early registration is crucial to profile all requests)
+app.use(requestLogger);
+
+// ===== Other Global Middleware =====
 // Secure the application by setting various HTTP headers via Helmet
 app.use(helmet());
 
@@ -20,21 +37,17 @@ app.use(
   cors({
     origin: env.CORS_ORIGIN === "*" ? "*" : env.CORS_ORIGIN.split(","),
     methods: ["GET", "POST", "PUT", "DELETE", "PATCH"],
-    allowedHeaders: ["Content-Type", "Authorization"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Request-Id", "Idempotency-Key"],
+    // Without this the browser hides these response headers from the frontend.
+    exposedHeaders: ["X-Request-Id", "Idempotent-Replayed"],
     credentials: true,
   })
 );
 
-// Body parsers: parse incoming JSON & urlencoded payloads
-// Limit payloads to 10mb to protect against malicious massive payloads (Denial of Service)
-app.use(express.json({ limit: "10mb" }));
-app.use(express.urlencoded({ extended: true, limit: "10mb" }));
-
-/**
- * Core Application Routes
- */
+// ===== Routes =====
 
 // Liveness health-check endpoint (vital for Docker, Kubernetes, AWS, or Uptime monitors)
+// This is outside the versioned prefix for infrastructure/load-balancer use.
 app.get("/health", (_req: Request, res: Response) => {
   res.status(200).json({
     status: "healthy",
@@ -44,53 +57,29 @@ app.get("/health", (_req: Request, res: Response) => {
   });
 });
 
-/**
- * 404 Fallback Route Handler
- * Intercepts requests that do not match any defined HTTP endpoint
- */
-app.use((_req: Request, res: Response) => {
-  res.status(404).json({
-    success: false,
-    error: {
-      message: "The requested API endpoint was not found on this server.",
-      code: "API_ENDPOINT_NOT_FOUND",
-    },
+// Versioned API routes
+// The API_VERSION environment variable allows v2 to be mounted alongside v1 in the future without breaking existing clients.
+app.use(`/api/${env.API_VERSION}`, v1Router);
+
+// ===== API Documentation (Swagger UI) =====
+// Mounted ONLY outside production by default (docs are not exposed publicly in prod
+// unless explicitly decided otherwise). The spec is generated from the Zod validators/registry.
+if (env.NODE_ENV !== "production") {
+  const openApiDocument = generateOpenApiDocument();
+  // Raw spec: import into Postman/Insomnia/codegen tools
+  app.get("/api-docs.json", (_req: Request, res: Response) => {
+    res.status(200).json(openApiDocument);
   });
-});
+  // Interactive UI
+  app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(openApiDocument));
+}
 
-/**
- * Centralized Global Error Handler Middleware
- * Catches all asynchronous and synchronous unhandled exceptions thrown across routes.
- */
-app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
-  // Log the full error internally for server analysis
-  console.error("🔥 Critical App Error:", err);
+// ===== Error Handling (must be last) =====
 
-  // Handle custom ApiError instances
-  if (err instanceof ApiError) {
-    return res.status(err.statusCode).json({
-      success: err.success,
-      statusCode: err.statusCode,
-      message: err.message,
-      errors: err.errors,
-      // Do not leak stack traces in production to mitigate system footprint exposure
-      ...(env.NODE_ENV === "development" && { stack: err.stack }),
-    });
-  }
+// 404 Fallback Route Handler - intercepts unmatched HTTP endpoints and forwards to globalErrorHandler
+app.use(notFoundHandler);
 
-  // Handle generic system/npm errors
-  const statusCode = (err as any).statusCode || 500;
-  const message = err.message || "A critical server error occurred.";
-
-  return res.status(statusCode).json({
-    success: false,
-    error: {
-      message,
-      code: (err as any).code || "INTERNAL_SERVER_ERROR",
-      // Do not leak stack traces in production to mitigate system footprint exposure
-      ...(env.NODE_ENV === "development" && { stack: err.stack }),
-    },
-  });
-});
+// Centralized Global Error Handler Middleware - processes, logs, and responds to all thrown errors
+app.use(globalErrorHandler);
 
 export default app;

@@ -137,6 +137,23 @@ npm run build
 npm run start
 ```
 
+#### Production Deployment
+Run the database migrations on **every** deploy, after installing dependencies and before starting the new build:
+```bash
+npm ci
+npm run build
+NODE_ENV=production npm run migrate   # must complete successfully before the next step
+npm run start
+```
+
+`npm run migrate` runs two idempotent scripts, both safe to repeat on every deploy:
+- `sync:indexes -- --apply`: makes each collection's MongoDB indexes match the Mongoose schemas. Production runs with `autoIndex` off, so **this is the only thing that creates indexes there**. It also replaces indexes whose options changed, which `autoIndex` never does even in development.
+- `sync:system-roles`: adds any new catalog permissions to the built-in roles of existing organizations.
+
+Neither script modifies business data (`sync:system-roles` only adds permissions to built-in roles). To preview the index changes without applying them, run `NODE_ENV=production npm run sync:indexes`.
+
+> The migration scripts run through `tsx`, a dev dependency. Install with `npm ci` (not `npm ci --omit=dev`) on the machine that runs them.
+
 ### 5. Linting and Formatting
 To keep the codebase compliant with coding styles:
 ```bash
@@ -160,6 +177,19 @@ Once the application starts, you can check its status using the following endpoi
 | :--- | :--- | :--- | :--- |
 | `/health` | `GET` | Infrastructure/Load-Balancer health check | `{"status":"healthy","timestamp":"...","uptime":1.24,"environment":"development"}` |
 | `/api/v1/health` | `GET` | Application/API consumer health check | `{"statusCode":200,"data":{"timestamp":"..."},"message":"OK","success":true}` |
+
+---
+
+## 📖 API Documentation (Swagger / OpenAPI)
+
+The OpenAPI spec is generated from the Zod validators in `src/validators/` (field metadata via `.openapi()`), response schemas in `src/validators/responses/`, and route registrations in `src/docs/*.openapi.ts`.
+
+- Interactive UI: `http://localhost:<PORT>/api-docs`
+- Raw JSON spec (import into Postman/Insomnia/codegen): `http://localhost:<PORT>/api-docs.json`
+- Mounted only when `NODE_ENV !== production`.
+- The spec is built at server start; `npm run dev` restarts automatically on changes, otherwise restart the server.
+
+**Documenting a new route:** add `.openapi({ description, example })` metadata to its Zod validator (validator files must begin with `import "../config/openapi.registry";`), add response schemas in `src/validators/responses/`, register the route with `registry.registerPath(...)` in `src/docs/<domain>.openapi.ts`, and import that file in `src/docs/index.ts`. Tenant routes use the `tenantBearerAuth` scheme and platform routes use `platformBearerAuth` (the tokens are not interchangeable).
 
 ---
 
