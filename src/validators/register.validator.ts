@@ -2,7 +2,7 @@
  * Purpose: Register Validators (Phase 4a-2, contract).
  * A register is one till in a store. A shift opens on a register (4b) and every sale records
  * the register it was rung up on (decision 2: per-register numbering later, e.g. ZATCA).
- * Opening float, drawer limit and expected cash are per register and arrive with shifts in 4b.
+ * The drawer limit is per register; the next opening float comes from its last closing cash (4b).
  */
 
 import "../config/openapi.registry"; // must load first: enables .openapi() on Zod
@@ -19,9 +19,8 @@ const nameField = z
     example: "Counter 2",
   });
 
-// Phase 4b (contract): refused with VALIDATION_FAILED until the 4b implementation ships.
 const drawerLimitField = moneyField(
-  "Phase 4b. When the drawer's expected cash goes above this, the shift shows `drawerOverLimit: true` so the till prompts a drop. It never blocks a sale. \"0\" (the default) means no limit.",
+  "When the drawer's expected cash goes above this, the shift shows `drawerOverLimit: true` so the till prompts a drop. It never blocks a sale. \"0\" (the default) means no limit.",
   "300.000"
 );
 
@@ -39,7 +38,7 @@ export const updateRegisterSchema = z
     name: nameField.optional(),
     isActive: z.boolean().optional().openapi({
       description:
-        "false hides the register from the picker and blocks opening a shift on it. From 4b, a register with an open shift cannot be deactivated (`REGISTER_HAS_OPEN_SHIFT`).",
+        "false hides the register from the picker and blocks opening a shift on it. A register with a shift open cannot be deactivated (`409 REGISTER_HAS_OPEN_SHIFT`).",
       example: false,
     }),
     drawerLimit: drawerLimitField.optional(),

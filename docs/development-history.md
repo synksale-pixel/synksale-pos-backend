@@ -2698,3 +2698,63 @@ the routes answer 404 until the 4b implementation.
   with the count; the `close` count stores the same values as the shift.
 
 Testing: 2 validator tests, 1 contract test (404 previews) and new path and schema-field checks in the OpenAPI test. 1603 tests pass.
+
+---
+
+## 🧾 Sales — Phase 4b-1 shifts implemented (2026-12-03)
+
+The shift half of Phase 4b, built to the signed-off contract (#36, #38). The cash drawer
+(mid counts, pay-ins/outs/drops, movement lists) is 4b-2 and stays contract preview (404).
+
+### Endpoints now live
+
+`POST /stores/:storeId/shifts` (open), `GET /stores/:storeId/shifts`, `GET /shifts`
+(across stores), `GET /shifts/current`, `GET /stores/:storeId/shifts/:shiftId`,
+`POST …/breaks`, `POST …/breaks/end`, `POST …/close`. Register `drawerLimit`,
+`lastClosingCash`, `currentShift` and store `cashSettings` are stored and returned (the
+`refuseUntilImplemented` calls are gone). `REGISTER_HAS_OPEN_SHIFT` and `REGISTER_IN_USE` apply.
+
+### How it is built
+
+1. **`Shift` model** (organization + store scoped, never deleted). Money in minor units. Cash
+   figures are running totals (`openingCashMinor`, `salesCashMinor`, `refundsCashMinor`,
+   `payInsMinor`, `payOutsMinor`, `dropsMinor`) that 4c/4d/4b-2 will `$inc`; expected cash is
+   their sum, never re-summed from documents. Counts are embedded (opening, mid, close), each
+   with the expected cash and variance of its moment.
+2. **One running shift per register and per cashier:** `isOpen` with two partial unique indexes,
+   plus open claiming the register (`currentShiftId: null` → the new shift, `$inc shiftCount`,
+   `isActive: true`) in the same transaction as the insert. A lost race is re-checked and
+   answered with `SHIFT_ALREADY_OPEN` (caller first, so a retried open gets its own shift) or
+   `REGISTER_BUSY` (names the cashier).
+3. **Deactivating a register** is conditional on `currentShiftId: null` in the same write, so it
+   cannot slip under an open (`REGISTER_HAS_OPEN_SHIFT`).
+4. **Close** reads the shift inside the transaction (a concurrent `$inc` conflicts and retries),
+   computes expected, variance and status against the store's tolerance (kept on the shift),
+   ends a running break, appends the close count, and frees the register
+   (`currentShiftId: null`, `lastClosingCashMinor` = counted). Force close: another person needs
+   only `shift:manage`; `forceClosed`, `closedBy` record it.
+5. **Breaks:** conditional on the status they leave (`open` ↔ `on_break`), so a double press is
+   `SHIFT_ON_BREAK` / `SHIFT_NOT_ON_BREAK`. Own cashier only.
+6. **Visibility:** blind close per the contract; lists per store (`storesWithPermission` for
+   `shift:read` and `sale:create`). New `runOrganizationWide()` (requestContext) lets a
+   store-scoped request ask organization-wide questions ("does this cashier have a running
+   shift in any store?") while staying organization-scoped.
+7. Reads, breaks and close accept a deactivated store (its running shifts can be closed);
+   opening needs an active store.
+
+### Decisions
+
+- **More decimals than the currency:** `400 TOO_MANY_DECIMALS`, the code every other money field
+  uses. The contract and my message to the frontend said `VALIDATION_FAILED`; the Swagger is
+  corrected. Same 400, the frontend shows the message.
+- `cashMovements` on a shift is `[]` until 4b-2.
+
+### Deploy note
+
+Run `npm run migrate`: `sync:indexes` (now including `Shift`) creates the two partial unique
+indexes. Existing registers and stores need no backfill (defaults: no limit, tolerance 0).
+
+Testing: `shifts.test.ts` (32: open and its races, current, get, lists and per-store visibility,
+breaks and their race, close incl. variance, blind close, force close, close race, deactivated
+store, register guards, drawerOverLimit, the frontend checklist's shift steps); the 4b contract
+tests now check stored cash settings. 1636 tests pass.

@@ -129,7 +129,7 @@ registry.registerPath({
     "",
     "Send only what changes. A renamed register keeps its id, so past sales still point at it (and show its current name).",
     "",
-    "From 4b: a register with an open shift cannot be deactivated (`409 REGISTER_HAS_OPEN_SHIFT`).",
+    "A register with a shift open cannot be deactivated (`409 REGISTER_HAS_OPEN_SHIFT`): close the shift first.",
   ].join("\n"),
   security,
   request: {
@@ -158,7 +158,7 @@ registry.registerPath({
   description: [
     writeNote,
     "",
-    "Only a register that has never had a shift: once 4b ships, a used register is `409 REGISTER_IN_USE` (sales and shifts keep pointing at it). Deactivate it instead.",
+    "Only a register that has never had a shift: a used register is `409 REGISTER_IN_USE` (sales and shifts keep pointing at it). Deactivate it instead.",
   ].join("\n"),
   security,
   request: { params: registerParams },
@@ -172,7 +172,7 @@ registry.registerPath({
     403: store403,
     404: notFound404,
     409: errorResponse(
-      "The register has had shifts (from 4b). Deactivate it instead. Code `REGISTER_IN_USE`.",
+      "The register has had shifts. Deactivate it instead. Code `REGISTER_IN_USE`.",
       "This register has shifts and cannot be deleted. Deactivate it instead.",
       409,
       "REGISTER_IN_USE"

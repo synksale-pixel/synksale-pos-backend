@@ -21,7 +21,8 @@ import { taxIdProblem } from "../utils/taxId";
 import { logger } from "../config/logger.config";
 import { getRequestContext, runWithStoreContext } from "../utils/requestContext";
 import type { CreateStoreInput, UpdateStoreInput } from "../validators/store.validator";
-import { refuseUntilImplemented } from "../utils/contractPreview";
+import { formatMoney, parseMoney } from "../utils/money";
+import { getCurrency } from "../config/currencies.config";
 
 export interface ListStoresInput {
   page?: number;
@@ -35,10 +36,12 @@ interface OrgIdentity {
   legalName: string | null;
   legalNameAr: string | null;
   taxRegistrationNumber: string | null;
+  /** The organization currency's decimals, for the store's cash settings. */
+  decimals: number;
 }
 
 async function orgIdentity(organizationId: string): Promise<OrgIdentity> {
-  const org = await Organization.findById(organizationId).select("name legalName legalNameAr taxRegistrationNumber");
+  const org = await Organization.findById(organizationId).select("name legalName legalNameAr taxRegistrationNumber settings.currency");
   if (!org) {
     throw ApiError.coded(404, "ORGANIZATION_NOT_FOUND", "Organization not found.");
   }
@@ -47,6 +50,7 @@ async function orgIdentity(organizationId: string): Promise<OrgIdentity> {
     legalName: org.legalName ?? null,
     legalNameAr: org.legalNameAr ?? null,
     taxRegistrationNumber: org.taxRegistrationNumber ?? null,
+    decimals: getCurrency(org.settings.currency).decimals,
   };
 }
 
@@ -69,6 +73,10 @@ export function storeView(store: StoreDocument, org: OrgIdentity) {
     receipt: {
       headerText: store.receipt?.headerText ?? null,
       footerText: store.receipt?.footerText ?? null,
+    },
+    cashSettings: {
+      tolerance: formatMoney(store.cashSettings?.toleranceMinor ?? 0, org.decimals),
+      payOutLimit: formatMoney(store.cashSettings?.payOutLimitMinor ?? 0, org.decimals),
     },
     effective: {
       legalName: store.legalName ?? org.legalName ?? org.name,
@@ -113,6 +121,11 @@ function assertTaxIdentity(identity: TaxIdentity, org: OrgIdentity) {
   }
 }
 
+/** A cash setting in minor units; undefined when not sent. More decimals than the currency is a 400. */
+function cashSettingMinor(value: string | undefined, decimals: number, field: "tolerance" | "payOutLimit") {
+  return value === undefined ? undefined : parseMoney(value, decimals, `cashSettings.${field}`);
+}
+
 function prefixTaken(prefix: string): ApiError {
   return ApiError.coded(409, "INVOICE_PREFIX_TAKEN", `Another store already uses the invoice prefix '${prefix}'.`, [
     { field: "invoicePrefix", code: "INVOICE_PREFIX_TAKEN" },
@@ -139,7 +152,6 @@ export async function createStore(
   input: CreateStoreInput,
   actorUserId: string
 ) {
-  refuseUntilImplemented("Phase 4b", { cashSettings: input.cashSettings });
   const code = input.code.trim().toUpperCase();
 
   const existing = await Store.findOne({ organizationId, code });
@@ -182,6 +194,10 @@ export async function createStore(
             receipt: {
               headerText: input.receipt?.headerText ?? null,
               footerText: input.receipt?.footerText ?? null,
+            },
+            cashSettings: {
+              toleranceMinor: cashSettingMinor(input.cashSettings?.tolerance, org.decimals, "tolerance") ?? 0,
+              payOutLimitMinor: cashSettingMinor(input.cashSettings?.payOutLimit, org.decimals, "payOutLimit") ?? 0,
             },
           },
         ],
@@ -257,7 +273,6 @@ export async function updateStore(
   input: UpdateStoreInput,
   actorUserId: string
 ) {
-  refuseUntilImplemented("Phase 4b", { cashSettings: input.cashSettings });
   const store = (await Store.findOne({ _id: storeId, organizationId })) as StoreDocument | null;
   if (!store) {
     throw new ApiError(404, "Store not found.");
@@ -284,6 +299,10 @@ export async function updateStore(
       if (value !== undefined) $set[`receipt.${key}`] = value;
     }
   }
+  const tolerance = cashSettingMinor(input.cashSettings?.tolerance, org.decimals, "tolerance");
+  if (tolerance !== undefined) $set["cashSettings.toleranceMinor"] = tolerance;
+  const payOutLimit = cashSettingMinor(input.cashSettings?.payOutLimit, org.decimals, "payOutLimit");
+  if (payOutLimit !== undefined) $set["cashSettings.payOutLimitMinor"] = payOutLimit;
 
   // ---- Tax identity: country, state code and TRN as they will be after this update ----
   const countryCode = input.countryCode ?? store.countryCode ?? null;

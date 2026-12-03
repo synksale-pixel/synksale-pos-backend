@@ -1,6 +1,6 @@
 /**
- * Purpose: Swagger for Phase 4b shifts and the cash drawer (contract preview: documented for
- * frontend sign-off; the routes answer 404 until the implementation ships).
+ * Purpose: Swagger for Phase 4b shifts and the cash drawer. The shift routes are implemented
+ * (4b-1); the cash drawer's counts, movements and movement lists are contract preview until 4b-2.
  */
 import { registry, z } from "../config/openapi.registry";
 import {
@@ -33,7 +33,7 @@ const base = `${API}/stores/{storeId}/shifts`;
 const path = `${base}/{shiftId}`;
 
 export const PREVIEW =
-  "**Contract preview (Phase 4b):** documented for frontend sign-off; the route answers 404 until the implementation ships.";
+  "**Contract preview (Phase 4b-2):** documented for frontend sign-off; the route answers 404 until the cash drawer implementation ships.";
 
 const storeIdParam = z.object({
   storeId: z.string().openapi({ description: "Store ID (24-char hex ObjectId).", example: "665f1c2e8a4b3c0012ab3400" }),
@@ -51,7 +51,7 @@ const OWNER_RULE = [
 const OWNER_ONLY_RULE = "**Who:** the shift's own cashier (with `sale:create` at the store).";
 const BLIND =
   "**Blind close:** while a shift runs, `cash.expected` and `cash.variance` are null for a caller without **`shift:read`**, so a cashier counts the drawer without knowing the target. They are shown in the close response and on the closed shift.";
-const MONEY = "Amounts are decimal strings at the organization's currency decimals; more decimals than the currency has is `400 VALIDATION_FAILED`.";
+const MONEY = "Amounts are decimal strings at the organization's currency decimals; more decimals than the currency has is `400 TOO_MANY_DECIMALS` (never rounded), as on every money field of the API.";
 
 const store403 = errorResponse(
   "No access to this store, or missing the permission the endpoint needs (see **Who**), or another cashier's shift without `shift:manage` / `shift:read`.",
@@ -79,8 +79,6 @@ registry.registerPath({
   tags,
   summary: "Open a shift",
   description: [
-    PREVIEW,
-    "",
     "**Who:** `sale:create` at an active store. The shift belongs to the caller.",
     "",
     "Opens a shift on the register the till picked, with the opening float (`openingCash`, pre-filled from the register's `lastClosingCash`). An optional `openingCount` records the float note by note.",
@@ -145,8 +143,6 @@ registry.registerPath({
   tags,
   summary: "My running shift",
   description: [
-    PREVIEW,
-    "",
     "**Who:** any signed-in user. No permission: it only ever returns the caller's own shift.",
     "",
     "The caller's shift that is `open` or `on_break`, in whichever store it is, or `shift: null`. The till calls it after sign-in and on reload to restore its state, so it does not need to keep the shift in browser storage.",
@@ -167,8 +163,6 @@ registry.registerPath({
   tags,
   summary: "List a store's shifts (Shift Management and Cash Sessions)",
   description: [
-    PREVIEW,
-    "",
     "**Who:** `sale:create` or `shift:read` at the store. **Without `shift:read`, only the caller's own shifts** are listed and `cashierId` / `variance` are ignored.",
     "",
     "Newest opened first, paginated. One list serves Shift Management (running shifts: `status=open,on_break`), Cash Sessions (`status=closed`, with `variance`, `from`, `to`) and the opening float pre-fill (`registerId=…&status=closed&limit=1`, though the register's `lastClosingCash` already carries it). There is no separate `/cash-sessions` resource.",
@@ -195,9 +189,9 @@ registry.registerPath({
   tags,
   summary: "Get a shift with its counts and cash movements",
   description: [
-    PREVIEW,
-    "",
     "**Who:** the shift's own cashier, or `shift:read` at the store.",
+    "",
+    "`cashMovements` is always empty until the cash drawer ships (4b-2).",
     "",
     BLIND,
   ].join("\n"),
@@ -221,8 +215,6 @@ registry.registerPath({
   tags,
   summary: "Start a break",
   description: [
-    PREVIEW,
-    "",
     OWNER_ONLY_RULE,
     "",
     "The shift becomes `on_break`. Until the break ends, the till cannot sell (4c answers `SHIFT_ON_BREAK`) and no cash movement or count can be recorded. The drawer stays assigned to the cashier.",
@@ -254,8 +246,6 @@ registry.registerPath({
   tags,
   summary: "End the running break",
   description: [
-    PREVIEW,
-    "",
     OWNER_ONLY_RULE,
     "",
     "Ends the running break (its `durationMinutes` is at least 1) and the shift is `open` again. No body.",
@@ -286,8 +276,6 @@ registry.registerPath({
   tags,
   summary: "Close a shift with the counted cash",
   description: [
-    PREVIEW,
-    "",
     OWNER_RULE,
     "",
     "Records the closing count (`countedCash`, optionally note by note) and closes the shift. The response reveals `cash.expected`, `cash.variance` and `cash.varianceStatus` (against the store's `cashSettings.tolerance`, fixed at close). The register is free again and its `lastClosingCash` becomes `countedCash`.",
@@ -458,8 +446,6 @@ registry.registerPath({
   tags,
   summary: "List shifts across stores (the \"All stores\" view)",
   description: [
-    PREVIEW,
-    "",
     LIST_VISIBILITY,
     "",
     ACROSS_STORES,

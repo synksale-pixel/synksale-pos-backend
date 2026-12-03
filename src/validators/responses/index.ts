@@ -540,8 +540,7 @@ export const StoreSchema = z
         tolerance: money("0.500", "A closing count within this much of expected (either way) is `balanced`. \"0.000\" by default."),
         payOutLimit: money("25.000", "Most one pay-out may be. \"0.000\" (the default) means no limit."),
       })
-      .optional()
-      .openapi({ description: "Phase 4b: returned once the 4b implementation ships." }),
+      .openapi({ description: "The store's cash drawer rules (Phase 4b). Stores created before 4b show \"0.000\" for both." }),
     isActive: z.boolean().openapi({ example: true }),
     isDelete: z.boolean().openapi({ example: false }),
     createdAt: isoDate("2026-05-01T09:30:00.000Z"),
@@ -1877,13 +1876,11 @@ export const RegisterSchema = z
     storeId: objectId("665f1c2e8a4b3c0012ab3400"),
     name: z.string().openapi({ example: "Counter 2" }),
     isActive: z.boolean().openapi({ example: true }),
-    drawerLimit: money("300.000", "Phase 4b. Expected cash above this shows `drawerOverLimit` on the shift. \"0.000\" means no limit.").optional(),
+    drawerLimit: money("300.000", "Expected cash above this shows `drawerOverLimit` on the shift. \"0.000\" means no limit."),
     lastClosingCash: money(
       "182.500",
-      "Phase 4b. The counted cash of this register's last closed shift; the till pre-fills the next opening float with it. null before the first close."
-    )
-      .nullable()
-      .optional(),
+      "The counted cash of this register's last closed shift; the till pre-fills the next opening float with it. null before the first close."
+    ).nullable(),
     currentShift: z
       .object({
         id: objectId("665f1c2e8a4b3c0012ab4500"),
@@ -1892,14 +1889,13 @@ export const RegisterSchema = z
         openedAt: isoDate("2026-12-01T05:00:00.000Z"),
       })
       .nullable()
-      .optional()
-      .openapi({ description: "Phase 4b. The shift running on this register, so the picker can show it as busy. null when free." }),
+      .openapi({ description: "The shift running on this register, so the picker can show it as busy. null when free." }),
     createdAt: isoDate("2026-11-21T08:00:00.000Z"),
     updatedAt: isoDate("2026-11-21T08:00:00.000Z"),
   })
   .openapi("Register", {
     description:
-      "One till in a store. The Phase 4b fields (`drawerLimit`, `lastClosingCash`, `currentShift`) are returned once the 4b implementation ships.",
+      "One till in a store, with its drawer limit, last closing cash and the shift running on it.",
   });
 
 export const RegisterDataSchema = z.object({ register: RegisterSchema }).openapi("RegisterData");

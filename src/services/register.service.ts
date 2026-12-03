@@ -11,7 +11,10 @@ import { Register, RegisterDocument, DEFAULT_REGISTER_NAME, registerNameKey } fr
 import { ApiError } from "../utils/ApiError";
 import { logger } from "../config/logger.config";
 import type { CreateRegisterInput, UpdateRegisterInput } from "../validators/register.validator";
-import { refuseUntilImplemented } from "../utils/contractPreview";
+import { Shift } from "../models/shift.model";
+import { formatMoney, parseMoney } from "../utils/money";
+import { getCurrency } from "../config/currencies.config";
+import { getOrganizationCurrency } from "./organization.service";
 
 function notFound(): ApiError {
   return ApiError.coded(404, "REGISTER_NOT_FOUND", "Register not found.", [{ field: "registerId", code: "REGISTER_NOT_FOUND" }]);
@@ -29,12 +32,25 @@ function inUse(shiftCount: number): ApiError {
   ]);
 }
 
+function hasOpenShift(): ApiError {
+  return ApiError.coded(409, "REGISTER_HAS_OPEN_SHIFT", "This register has a shift open. Close the shift before deactivating the register.", [
+    { field: "isActive", code: "REGISTER_HAS_OPEN_SHIFT" },
+  ]);
+}
+
+async function currencyDecimals(organizationId: string) {
+  return getCurrency(await getOrganizationCurrency(organizationId)).decimals;
+}
+
 function isDuplicateName(error: unknown): boolean {
   const dup = error as { code?: number; keyPattern?: Record<string, unknown> };
   return dup.code === 11000 && Boolean(dup.keyPattern?.nameKey);
 }
 
-function toView(register: RegisterDocument) {
+type RunningShift = { _id: mongoose.Types.ObjectId; status: string; cashierId: mongoose.Types.ObjectId; cashierName: string; openedAt: Date };
+
+function toView(register: RegisterDocument, decimals: number, running: Map<string, RunningShift>) {
+  const shift = register.currentShiftId ? running.get(String(register.currentShiftId)) : undefined;
   return {
     _id: register._id,
     id: register._id,
@@ -42,9 +58,34 @@ function toView(register: RegisterDocument) {
     storeId: register.storeId,
     name: register.name,
     isActive: register.isActive,
+    drawerLimit: formatMoney(register.drawerLimitMinor ?? 0, decimals),
+    lastClosingCash: register.lastClosingCashMinor == null ? null : formatMoney(register.lastClosingCashMinor, decimals),
+    currentShift: shift
+      ? { id: shift._id, status: shift.status, cashier: { id: shift.cashierId, name: shift.cashierName }, openedAt: shift.openedAt }
+      : null,
     createdAt: register.createdAt,
     updatedAt: register.updatedAt,
   };
+}
+
+/** Views for registers of one store, with the shift running on each (one query). */
+async function toViews(organizationId: string, registers: RegisterDocument[]) {
+  const shiftIds = registers.map((register) => register.currentShiftId).filter((id): id is mongoose.Types.ObjectId => !!id);
+  const [decimals, shifts] = await Promise.all([
+    currencyDecimals(organizationId),
+    shiftIds.length
+      ? Shift.find({ _id: { $in: shiftIds }, organizationId, isOpen: true })
+          .select("status cashierId cashierName openedAt")
+          .lean<RunningShift[]>()
+      : [],
+  ]);
+  const running = new Map(shifts.map((shift) => [String(shift._id), shift]));
+  return registers.map((register) => toView(register, decimals, running));
+}
+
+async function toOneView(organizationId: string, register: RegisterDocument) {
+  const [view] = await toViews(organizationId, [register]);
+  return view;
 }
 
 async function findRegisterOrThrow(organizationId: string, storeId: string, registerId: string) {
@@ -64,15 +105,16 @@ export async function listRegisters(organizationId: string, storeId: string, inp
   const filter: Record<string, unknown> = { organizationId, storeId };
   if (input.isActive !== undefined) filter.isActive = input.isActive;
   const registers = await Register.find(filter).sort({ nameKey: 1, _id: 1 });
-  return { registers: registers.map(toView) };
+  return { registers: await toViews(organizationId, registers) };
 }
 
 export async function getRegister(organizationId: string, storeId: string, registerId: string) {
-  return toView(await findRegisterOrThrow(organizationId, storeId, registerId));
+  return toOneView(organizationId, await findRegisterOrThrow(organizationId, storeId, registerId));
 }
 
 export async function createRegister(organizationId: string, storeId: string, input: CreateRegisterInput, actorUserId: string) {
-  refuseUntilImplemented("Phase 4b", { drawerLimit: input.drawerLimit });
+  const drawerLimitMinor =
+    input.drawerLimit === undefined ? 0 : parseMoney(input.drawerLimit, await currencyDecimals(organizationId), "drawerLimit");
   if (await nameExists(organizationId, storeId, input.name)) throw nameTaken(input.name);
 
   const register = new Register({
@@ -80,6 +122,7 @@ export async function createRegister(organizationId: string, storeId: string, in
     storeId: new mongoose.Types.ObjectId(storeId),
     name: input.name,
     isActive: input.isActive ?? true,
+    drawerLimitMinor,
   });
   try {
     await register.save();
@@ -89,10 +132,14 @@ export async function createRegister(organizationId: string, storeId: string, in
   }
 
   logger.info(`Register created: ${register._id} store=${storeId} org=${organizationId} by user=${actorUserId}`);
-  return toView(register);
+  return toOneView(organizationId, register);
 }
 
-/** Renames, deactivates or reactivates. From 4b, deactivating needs no open shift. */
+/**
+ * Renames, deactivates or reactivates, or sets the drawer limit. Deactivating is conditional on
+ * no shift running, in the same write that a shift open claims (`currentShiftId: null` and
+ * `isActive: true`), so a register cannot be deactivated under a shift being opened.
+ */
 export async function updateRegister(
   organizationId: string,
   storeId: string,
@@ -100,24 +147,39 @@ export async function updateRegister(
   input: UpdateRegisterInput,
   actorUserId: string
 ) {
-  refuseUntilImplemented("Phase 4b", { drawerLimit: input.drawerLimit });
   const register = await findRegisterOrThrow(organizationId, storeId, registerId);
 
-  if (input.name !== undefined && registerNameKey(input.name) !== register.nameKey) {
-    if (await nameExists(organizationId, storeId, input.name, register._id)) throw nameTaken(input.name);
+  const $set: Record<string, unknown> = {};
+  if (input.name !== undefined) {
+    if (registerNameKey(input.name) !== register.nameKey && (await nameExists(organizationId, storeId, input.name, register._id))) {
+      throw nameTaken(input.name);
+    }
+    $set.name = input.name;
+    $set.nameKey = registerNameKey(input.name);
   }
-  if (input.name !== undefined) register.name = input.name;
-  if (input.isActive !== undefined) register.isActive = input.isActive;
+  if (input.isActive !== undefined) $set.isActive = input.isActive;
+  if (input.drawerLimit !== undefined) {
+    $set.drawerLimitMinor = parseMoney(input.drawerLimit, await currencyDecimals(organizationId), "drawerLimit");
+  }
 
+  const filter: Record<string, unknown> = { _id: register._id, organizationId, storeId };
+  if (input.isActive === false) filter.currentShiftId = null;
+
+  let updated: RegisterDocument | null;
   try {
-    await register.save();
+    updated = await Register.findOneAndUpdate(filter, { $set }, { new: true, runValidators: true });
   } catch (error) {
     if (isDuplicateName(error)) throw nameTaken(input.name ?? register.name);
     throw error;
   }
+  if (!updated) {
+    const current = await Register.findOne({ _id: register._id, organizationId, storeId });
+    if (!current) throw notFound();
+    throw hasOpenShift();
+  }
 
   logger.info(`Register updated: ${registerId} store=${storeId} org=${organizationId} by user=${actorUserId}`);
-  return toView(register);
+  return toOneView(organizationId, updated);
 }
 
 /**

@@ -47,6 +47,7 @@ import { VendorReturn } from "../src/models/vendorReturn.model";
 import { DebitNote } from "../src/models/debitNote.model";
 import { Customer } from "../src/models/customer.model";
 import { Register } from "../src/models/register.model";
+import { Shift } from "../src/models/shift.model";
 
 const MODELS: mongoose.Model<any>[] = [ // eslint-disable-line @typescript-eslint/no-explicit-any
   Organization,
@@ -73,6 +74,7 @@ const MODELS: mongoose.Model<any>[] = [ // eslint-disable-line @typescript-eslin
   DebitNote,
   Customer,
   Register,
+  Shift,
 ];
 
 async function run() {

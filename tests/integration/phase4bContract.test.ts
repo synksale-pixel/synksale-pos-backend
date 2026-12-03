@@ -94,21 +94,30 @@ describe("shift permissions", () => {
   });
 });
 
-describe("cash settings are refused until the 4b implementation", () => {
-  it("store cashSettings on create and update", async () => {
+describe("cash settings are stored (4b-1)", () => {
+  it("store cashSettings on create and update, at the currency's decimals", async () => {
     const created = await request
       .post("/api/v1/stores")
       .set(auth(admin))
-      .send({ ...storeBody("SEEF"), cashSettings: { tolerance: "0.500" } });
-    expect(created.status).toBe(400);
-    expect(created.body.errors[0]).toMatchObject({ field: "cashSettings", code: "VALIDATION_FAILED" });
+      .send({ ...storeBody("SEEF"), cashSettings: { tolerance: "0.5" } });
+    expect(created.status).toBe(201);
+    expect(created.body.data.store.cashSettings).toEqual({ tolerance: "0.500", payOutLimit: "0.000" });
 
-    const store = await request.post("/api/v1/stores").set(auth(admin)).send(storeBody("SEEF"));
-    expect(store.status).toBe(201);
-    const id = store.body.data.store._id;
+    const id = created.body.data.store._id;
     const updated = await request.patch(`/api/v1/stores/${id}`).set(auth(admin)).send({ cashSettings: { payOutLimit: "25" } });
-    expect(updated.status).toBe(400);
-    expect(updated.body.message).toContain("Phase 4b");
+    expect(updated.status).toBe(200);
+    expect(updated.body.data.store.cashSettings).toEqual({ tolerance: "0.500", payOutLimit: "25.000" });
+
+    const plain = await request.post("/api/v1/stores").set(auth(admin)).send(storeBody("MUHARRAQ"));
+    expect(plain.body.data.store.cashSettings).toEqual({ tolerance: "0.000", payOutLimit: "0.000" });
+  });
+
+  it("refuses more decimals than the currency has", async () => {
+    const res = await request
+      .post("/api/v1/stores")
+      .set(auth(admin))
+      .send({ ...storeBody("SEEF"), cashSettings: { tolerance: "0.5001" } });
+    expect(res.status).toBe(400);
   });
 
   it("register drawerLimit on create and update", async () => {
@@ -117,13 +126,15 @@ describe("cash settings are refused until the 4b implementation", () => {
     const base = `/api/v1/stores/${id}/registers`;
 
     const created = await request.post(base).set(auth(admin)).send({ name: "Counter 2", drawerLimit: "300" });
-    expect(created.status).toBe(400);
-    expect(created.body.errors[0]).toMatchObject({ field: "drawerLimit" });
+    expect(created.status).toBe(201);
+    expect(created.body.data.register).toMatchObject({ drawerLimit: "300.000", lastClosingCash: null, currentShift: null });
 
     const list = await request.get(base).set(auth(admin));
-    const registerId = list.body.data.registers[0]._id;
-    const updated = await request.patch(`${base}/${registerId}`).set(auth(admin)).send({ drawerLimit: "300" });
-    expect(updated.status).toBe(400);
+    const first = list.body.data.registers.find((r: { name: string }) => r.name === "Register 1");
+    expect(first.drawerLimit).toBe("0.000");
+    const updated = await request.patch(`${base}/${first._id}`).set(auth(admin)).send({ drawerLimit: "150.250" });
+    expect(updated.status).toBe(200);
+    expect(updated.body.data.register.drawerLimit).toBe("150.250");
   });
 });
 
@@ -186,10 +197,10 @@ describe("OpenAPI document", () => {
     expect(res.body.tags.map((t: { name: string }) => t.name)).toContain("Shifts");
   });
 
-  it("the preview list routes answer 404 until implemented", async () => {
+  it("the 4b-2 preview list route answers 404 until implemented", async () => {
     // The store-level routes sit behind the stores router's authentication, like the other
     // store shift previews, so only the top-level ones are checked unauthenticated here.
-    for (const path of ["/api/v1/shifts", "/api/v1/cash-movements"]) {
+    for (const path of ["/api/v1/cash-movements"]) {
       expect((await request.get(path)).status, path).toBe(404);
     }
   });
