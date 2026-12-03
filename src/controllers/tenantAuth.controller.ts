@@ -239,6 +239,30 @@ export const refresh = asyncHandler(async (req: Request, res: Response) => {
     );
   }
 
+  // Same organization checks as the authenticate middleware, so a suspended organization's
+  // till cannot keep minting tokens that every API call would then refuse.
+  const organization = await Organization.findById(user.organizationId).select(
+    "approvalStatus isActive"
+  );
+  if (!organization || organization.approvalStatus !== "approved") {
+    logger.warn(
+      `[TENANT_AUTH] Failed refresh attempt for user: ${user._id} from IP: ${ipAddress} - Reason: Organization not approved`
+    );
+    throw new ApiError(
+      401,
+      "Authentication failed: Your organization is not approved for access."
+    );
+  }
+  if (organization.isActive === false) {
+    logger.warn(
+      `[TENANT_AUTH] Failed refresh attempt for user: ${user._id} from IP: ${ipAddress} - Reason: Organization suspended`
+    );
+    throw new ApiError(
+      401,
+      "Authentication failed: Your organization account has been suspended."
+    );
+  }
+
   const tokenIndex = user.refreshTokens.findIndex(
     (t) => t.token === hashedToken
   );

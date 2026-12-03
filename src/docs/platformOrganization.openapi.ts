@@ -2,10 +2,11 @@ import { registry, z } from "../config/openapi.registry";
 import {
   approveOrganizationSchema,
   rejectOrganizationSchema,
+  suspendOrganizationSchema,
 } from "../validators/platformOrganization.validator";
 import {
   OrganizationListDataSchema,
-  OrganizationSchema,
+  PlatformOrganizationSchema,
   successEnvelope,
 } from "../validators/responses";
 import {
@@ -46,13 +47,21 @@ registry.registerPath({
   path: base,
   tags,
   summary: "List organization applications",
-  description: `${note}\n\nNewest first. Optional filtering by approval status and pagination. Query parameters are not strictly validated by the server: invalid/non-positive \`page\`/\`limit\` fall back to defaults (page 1, limit 20), \`limit\` is capped at 100, and an unknown \`status\` just yields an empty list.`,
+  description: `${note}\n\nOptional filtering by approval status, search (\`q\`), sort and pagination. Each organization carries \`reviewedBy\` { id, name } and \`reviewedAt\` (approver or rejecter; null while pending). Query parameters are not strictly validated by the server: invalid/non-positive \`page\`/\`limit\` fall back to defaults (page 1, limit 20), \`limit\` is capped at 100, an unknown \`status\` just yields an empty list, and an unknown \`sort\` means newest.`,
   security,
   request: {
     query: z.object({
       status: z.enum(["pending", "approved", "rejected"]).optional().openapi({
         description: "Filter by approval status.",
         example: "pending",
+      }),
+      q: z.string().optional().openapi({
+        description: "Case-insensitive match anywhere in the organization name, contact email, applicant email or sign-in ID (slug). Matched literally (no wildcards); the first 100 characters are used.",
+        example: "sharma",
+      }),
+      sort: z.enum(["newest", "oldest"]).optional().openapi({
+        description: "By createdAt. Default newest.",
+        example: "newest",
       }),
       page: z.number().int().optional().openapi({
         description: "1-based page number (default 1).",
@@ -95,7 +104,7 @@ registry.registerPath({
       content: json(
         successEnvelope(
           "OrganizationResponse",
-          OrganizationSchema,
+          PlatformOrganizationSchema,
           "Organization fetched successfully."
         )
       ),
@@ -125,7 +134,7 @@ registry.registerPath({
       content: json(
         successEnvelope(
           "OrganizationApproveResponse",
-          OrganizationSchema,
+          PlatformOrganizationSchema,
           "Organization approved successfully."
         )
       ),
@@ -164,7 +173,7 @@ registry.registerPath({
       content: json(
         successEnvelope(
           "OrganizationRejectResponse",
-          OrganizationSchema,
+          PlatformOrganizationSchema,
           "Organization rejected successfully."
         )
       ),
@@ -177,6 +186,72 @@ registry.registerPath({
     401: PLATFORM_AUTH_401,
     403: PLATFORM_AUTH_403,
     404: notFound404,
+    500: server500,
+  },
+});
+
+const stateConflict409 = (example: string) =>
+  errorResponse(
+    "`ORGANIZATION_NOT_APPROVED` (only approved organizations can be suspended or reactivated), `ORGANIZATION_ALREADY_SUSPENDED` (suspend) or `ORGANIZATION_NOT_SUSPENDED` (reactivate).",
+    example,
+    409
+  );
+
+registry.registerPath({
+  method: "post",
+  path: `${base}/{id}/suspend`,
+  tags,
+  summary: "Suspend an organization",
+  description: `${note}\n\nSuspends an \`approved\`, active organization (\`isActive\` becomes false; \`suspendedBy\`, \`suspendedAt\`, \`suspensionReason\` are set). From then on its users cannot sign in (403), refresh (401) or call the API (401 \`Your organization account has been suspended.\`), and every session (refresh token) of the organization is revoked, so after reactivation users sign in again. Recorded in the audit log as \`organization.suspended\`.`,
+  security,
+  request: {
+    params: idParam,
+    body: { required: true, content: json(suspendOrganizationSchema) },
+  },
+  responses: {
+    200: {
+      description: "Organization suspended.",
+      content: json(
+        successEnvelope(
+          "OrganizationSuspendResponse",
+          PlatformOrganizationSchema,
+          "Organization suspended successfully."
+        )
+      ),
+    },
+    400: errorResponse("Validation failed (reason 5-500 chars) or malformed ID.", "Validation failed", 400),
+    401: PLATFORM_AUTH_401,
+    403: PLATFORM_AUTH_403,
+    404: notFound404,
+    409: stateConflict409("This organization is already suspended."),
+    500: server500,
+  },
+});
+
+registry.registerPath({
+  method: "post",
+  path: `${base}/{id}/reactivate`,
+  tags,
+  summary: "Reactivate a suspended organization",
+  description: `${note}\n\nLifts a suspension: \`isActive\` becomes true and the suspension fields are cleared (the audit log keeps the reason). No body. Users sign in again. Recorded in the audit log as \`organization.reactivated\`.`,
+  security,
+  request: { params: idParam },
+  responses: {
+    200: {
+      description: "Organization reactivated.",
+      content: json(
+        successEnvelope(
+          "OrganizationReactivateResponse",
+          PlatformOrganizationSchema,
+          "Organization reactivated successfully."
+        )
+      ),
+    },
+    400: badId400,
+    401: PLATFORM_AUTH_401,
+    403: PLATFORM_AUTH_403,
+    404: notFound404,
+    409: stateConflict409("This organization is not suspended."),
     500: server500,
   },
 });

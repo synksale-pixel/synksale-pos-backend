@@ -161,6 +161,14 @@ export const OrganizationSchema = z
     rejectedBy: objectId("665f1c2e8a4b3c0012ab3001", "Super Admin user ID.").nullable(),
     rejectedAt: isoDate("2026-04-21T08:00:00.000Z").nullable(),
     rejectionReason: z.string().nullable().openapi({ example: null as unknown as string }),
+    suspendedBy: objectId("665f1c2e8a4b3c0012ab3001", "Super Admin user ID while suspended.")
+      .nullable()
+      .optional(),
+    suspendedAt: isoDate("2026-12-03T08:00:00.000Z").nullable().optional(),
+    suspensionReason: z.string().nullable().optional().openapi({
+      description: "Why the organization is suspended; null when it is not. Cleared on reactivation (the audit log keeps it).",
+      example: null as unknown as string,
+    }),
     settings: z.object({
       currency: z.string().openapi({
         description: "ISO 4217 code: BHD (default), KWD, OMR, AED, QAR, SAR or INR.",
@@ -406,12 +414,70 @@ export const PlatformLoginDataSchema = TokenPairSchema.extend({
   user: UserSchema,
 }).openapi("PlatformAuthData");
 
+/** Organization as the Super Admin endpoints return it: the document plus who reviewed it. */
+export const PlatformOrganizationSchema = OrganizationSchema.extend({
+  reviewedBy: z
+    .object({
+      id: objectId("665f1c2e8a4b3c0012ab3001"),
+      name: z.string().nullable().openapi({
+        description: "Reviewer's full name; null if the account no longer exists.",
+        example: "Test Admin",
+      }),
+    })
+    .nullable()
+    .openapi({
+      description: "The Super Admin who approved (approved) or rejected (rejected) the organization; null while pending.",
+    }),
+  reviewedAt: isoDate("2026-04-21T08:00:00.000Z").nullable().openapi({
+    description: "approvedAt or rejectedAt to match `reviewedBy`; null while pending.",
+  }),
+}).openapi("PlatformOrganization");
+
 export const OrganizationListDataSchema = z
   .object({
-    organizations: z.array(OrganizationSchema),
+    organizations: z.array(PlatformOrganizationSchema),
     pagination: PaginationSchema,
   })
   .openapi("OrganizationListData");
+
+export const PlatformAuditLogSchema = z
+  .object({
+    id: objectId("665f1c2e8a4b3c0012ab9001"),
+    action: z.string().openapi({
+      description: "One of the audit actions, `<category>.<verb>`: user.invited, user.invite_resent, user.invite_revoked, user.org_role_changed, user.store_access_granted, user.store_access_changed, user.store_access_revoked, user.activated, user.deactivated, role.created, role.updated, role.deleted, store.created, store.updated, store.activated, store.deactivated, product.price_changed, organization.approved, organization.rejected, organization.suspended, organization.reactivated.",
+      example: "user.invited",
+    }),
+    organization: z.object({
+      id: objectId("665f1c2e8a4b3c0012ab3300"),
+      name: z.string().nullable().openapi({ example: "Sharma General Store" }),
+    }),
+    actor: z
+      .object({
+        id: objectId("665f1c2e8a4b3c0012ab3001"),
+        name: z.string().nullable().openapi({ example: "Rohan Sharma" }),
+        email: z.string().nullable().openapi({ example: "rohan@sharmastore.in" }),
+      })
+      .openapi({ description: "Who did it. For organization.* actions, the Super Admin. name/email null if the account no longer exists." }),
+    targetType: z.enum(["user", "store", "role", "organization", "product"]).openapi({ example: "user" }),
+    target: z.object({
+      id: objectId("665f1c2e8a4b3c0012ab3002"),
+      label: z.string().nullable().openapi({
+        description: "Name of the user, store, role, product or organization (soft-deleted ones included; a deleted role from its snapshot). null if unknown.",
+        example: "Priya Nair",
+      }),
+    }),
+    before: z.record(z.unknown()).nullable().openapi({ description: "Only the changed fields, as stored. null when the action has no before state (e.g. created)." }),
+    after: z.record(z.unknown()).nullable().openapi({ description: "Only the changed fields, as stored." }),
+    createdAt: isoDate("2026-12-03T08:00:00.000Z"),
+  })
+  .openapi("PlatformAuditLog");
+
+export const PlatformAuditLogListDataSchema = z
+  .object({
+    auditLogs: z.array(PlatformAuditLogSchema),
+    pagination: PaginationSchema,
+  })
+  .openapi("PlatformAuditLogListData");
 
 export const StoreSchema = z
   .object({

@@ -10,12 +10,15 @@ import { authenticateSuperAdmin } from "../../middleware/platformAuth.middleware
 import {
   approveOrganizationSchema,
   rejectOrganizationSchema,
+  suspendOrganizationSchema,
 } from "../../validators/platformOrganization.validator";
 import {
   list,
   getById,
   approve,
   reject,
+  suspend,
+  reactivate,
 } from "../../controllers/platformOrganization.controller";
 
 const platformOrganizationRouter = Router();
@@ -35,5 +38,11 @@ platformOrganizationRouter.post(
   validateRequest(rejectOrganizationSchema),
   reject
 );
+platformOrganizationRouter.post(
+  "/:id/suspend",
+  validateRequest(suspendOrganizationSchema),
+  suspend
+);
+platformOrganizationRouter.post("/:id/reactivate", reactivate);
 
 export default platformOrganizationRouter;
