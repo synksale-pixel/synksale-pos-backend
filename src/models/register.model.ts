@@ -3,7 +3,7 @@
  * Purpose: Register model (Phase 4a-2).
  * One till in a store. A shift opens on a register (4b) and every sale records the register it
  * was rung up on (4c). Every store starts with one ("Register 1"), created with the store.
- * Opening float, drawer limit and the current shift arrive with 4b.
+ * 4b adds the drawer limit, the last closing cash (next float) and the shift running on it.
  */
 
 import mongoose, { Schema, Document } from "mongoose";
@@ -24,6 +24,12 @@ export interface IRegister {
    * requires 0, both as writes to this register, so a shift can never open on a deleted one.
    */
   shiftCount: number;
+  /** Expected cash above this marks the shift `drawerOverLimit` (prompts a drop). 0 = no limit. */
+  drawerLimitMinor: number;
+  /** Counted cash of the last closed shift; pre-fills the next float. null before the first close. */
+  lastClosingCashMinor: number | null;
+  /** The shift running on this register, for the picker; null when free. Set on open, cleared on close. */
+  currentShiftId: mongoose.Types.ObjectId | null;
   isDelete: boolean;
   createdAt?: Date;
   updatedAt?: Date;
@@ -46,6 +52,9 @@ const registerSchema = new Schema<IRegister, RegisterModel>(
     nameKey: { type: String, required: true },
     isActive: { type: Boolean, default: true },
     shiftCount: { type: Number, default: 0, min: 0 },
+    drawerLimitMinor: { type: Number, default: 0, min: 0 },
+    lastClosingCashMinor: { type: Number, default: null },
+    currentShiftId: { type: Schema.Types.ObjectId, ref: "Shift", default: null },
   },
   { timestamps: true }
 );

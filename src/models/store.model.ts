@@ -39,6 +39,8 @@ export interface IStore {
   /** Starts sale invoice and credit note numbers; unique per organization; fixed after the first sale. */
   invoicePrefix?: string | null;
   receipt?: { headerText?: string | null; footerText?: string | null };
+  /** Phase 4b cash drawer rules, in minor units. Absent on stores created before 4b (both 0). */
+  cashSettings?: { toleranceMinor?: number; payOutLimitMinor?: number };
   isActive: boolean;
   isDelete: boolean;
   createdAt?: Date;
@@ -124,6 +126,10 @@ const storeSchema = new Schema<IStore, StoreModel>(
     receipt: {
       headerText: nullableText,
       footerText: nullableText,
+    },
+    cashSettings: {
+      toleranceMinor: { type: Number, default: 0, min: 0 },
+      payOutLimitMinor: { type: Number, default: 0, min: 0 },
     },
     isActive: {
       type: Boolean,

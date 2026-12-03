@@ -57,3 +57,17 @@ export function runWithStoreContext<T>(
     async () => await fn()
   );
 }
+
+/**
+ * Runs `fn` with the request context's storeId removed, keeping the organization. The
+ * tenantScopePlugin then scopes store-scoped models to the organization only, so a store-scoped
+ * request can ask an organization-wide question (e.g. "does this cashier have a running shift
+ * in any store?"). Callers narrow by store themselves wherever the answer is shown to the user.
+ */
+export function runOrganizationWide<T>(fn: () => T | PromiseLike<T>): Promise<T> {
+  const current = getRequestContext();
+  if (!current?.organizationId) {
+    throw new Error("runOrganizationWide requires an organization in the request context.");
+  }
+  return requestContextStorage.run({ ...current, storeId: undefined }, async () => await fn());
+}

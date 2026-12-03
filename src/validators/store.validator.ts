@@ -138,7 +138,6 @@ const phase4aStoreFields = {
     .strict({ message: "Unknown receipt field. Only headerText and footerText can be set." })
     .optional()
     .openapi({ description: "Free text printed at the top and bottom of this store's receipts. null clears a field." }),
-  // Phase 4b (contract): refused with VALIDATION_FAILED until the 4b implementation ships.
   cashSettings: z
     .object({
       tolerance: moneyField(
@@ -151,7 +150,7 @@ const phase4aStoreFields = {
     .optional()
     .openapi({
       description:
-        "Phase 4b. The store's cash drawer rules. Send only what changes. The drawer limit is per register (`drawerLimit` on the register).",
+        "The store's cash drawer rules (Phase 4b). Send only what changes. The drawer limit is per register (`drawerLimit` on the register).",
     }),
 };
 

@@ -146,7 +146,7 @@ export function generateOpenApiDocument() {
       { name: "Registers", description: "The tills of a store. A shift opens on a register (4b) and every sale records its register (4c). Every store starts with one. Contract preview in 4a-2." },
       { name: "Customers", description: "The organization's customers, shared by every store and found at the till by phone. A customer with a tax registration number gets a full tax invoice. Contract preview in 4a-2." },
       { name: "Till", description: "Store-scoped catalog reads for the POS: scan lookup and item browsing, with price, tax and stock at the store and never costs. Contract preview in 4a-2." },
-      { name: "Shifts", description: "A cashier's session on one register: open with a float, breaks, close with a cash count (blind close). Selling needs an open shift. Also the cash drawer: pay-ins, pay-outs, drops and counts. Contract preview in 4b." },
+      { name: "Shifts", description: "A cashier's session on one register: open with a float, breaks, close with a cash count (blind close). Selling needs an open shift. Also the cash drawer: pay-ins, pay-outs, drops and counts. Mid counts and cash movements arrive with 4b-2 (documented, answering 404 until then)." },
       { name: "User Invites", description: "Invite staff to an organization and accept invitations." },
       { name: "Staff Management", description: "Read the staff roster and manage an existing user's roles, store assignments and access." },
       { name: "Roles", description: "Read the organization's roles and the permission catalog (needed to resolve a roleId), and create, rename, edit the permissions of, or delete an organization's custom roles (`role:manage`, organization-scoped role required for writes)." },
