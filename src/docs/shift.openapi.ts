@@ -6,6 +6,9 @@ import { registry, z } from "../config/openapi.registry";
 import {
   cashMovementSchema,
   closeShiftSchema,
+  listCashMovementsQuerySchema,
+  listOrganizationCashMovementsQuerySchema,
+  listOrganizationShiftsQuerySchema,
   listShiftsQuerySchema,
   midCountSchema,
   openShiftSchema,
@@ -15,6 +18,7 @@ import { idempotencyHeadersSchema } from "../validators/stock.validator";
 import {
   CashCountDataSchema,
   CashMovementDataSchema,
+  CashMovementListDataSchema,
   CurrentShiftDataSchema,
   ShiftDataSchema,
   ShiftListDataSchema,
@@ -42,7 +46,7 @@ const shiftParams = storeIdParam.extend({
 });
 
 const OWNER_RULE = [
-  "**Who:** `sale:create` at the store. The shift's own cashier, or anyone holding **`shift:manage`** there (store managers, org admins).",
+  "**Who:** the shift's own cashier (with `sale:create` at the store), or anyone holding **`shift:manage`** there (store managers, org admins). `shift:manage` is all another person needs; they do not need `sale:create`.",
 ].join("\n");
 const OWNER_ONLY_RULE = "**Who:** the shift's own cashier (with `sale:create` at the store).";
 const BLIND =
@@ -169,7 +173,7 @@ registry.registerPath({
     "",
     "Newest opened first, paginated. One list serves Shift Management (running shifts: `status=open,on_break`), Cash Sessions (`status=closed`, with `variance`, `from`, `to`) and the opening float pre-fill (`registerId=…&status=closed&limit=1`, though the register's `lastClosingCash` already carries it). There is no separate `/cash-sessions` resource.",
     "",
-    "Dates are the store's local days. The daily totals report is Phase 4e (`GET /stores/{storeId}/reports/daily`).",
+    "Dates are the store's local days. The daily totals report is Phase 4e (`GET /stores/{storeId}/reports/daily`). For every store at once, use `GET /shifts`.",
     "",
     BLIND,
   ].join("\n"),
@@ -347,6 +351,8 @@ registry.registerPath({
     "",
     "A spot check (kind `mid`). It is recorded on the shift and changes no figures: expected cash still comes from the float, sales and movements.",
     "",
+    "The count keeps `expectedCash`, `variance` and `varianceStatus` as they were at that moment (against the store's tolerance then). **Blind:** while the shift runs they are null for a caller without `shift:read`; they show once the shift is closed.",
+    "",
     "No `Idempotency-Key`: a duplicate count changes nothing.",
     "",
     MONEY,
@@ -434,6 +440,89 @@ registry.registerPath({
         errors: [{ field: "amount", code: "PAY_OUT_LIMIT_EXCEEDED", meta: { payOutLimit: "25.000" } }],
       }
     ),
+    500: server500,
+  },
+});
+
+// ---------- Across stores, and the Movements tab ----------
+
+const LIST_VISIBILITY = [
+  "**Who:** `sale:create` or `shift:read` at the store. **Without `shift:read`** there, only the caller's own shifts (and the movements on them) are listed, and `cashierId` / `variance` are ignored.",
+].join("\n");
+const ACROSS_STORES =
+  "**Across stores:** covers every store the caller can access (all of them for an organization-wide role); a `storeId` the caller cannot access is `403`. In each store the visibility rule above applies on its own, so a user with `shift:read` in one store and only `sale:create` in another sees everything in the first and their own in the second. `from`/`to` are each store's local days.";
+
+registry.registerPath({
+  method: "get",
+  path: `${API}/shifts`,
+  tags,
+  summary: "List shifts across stores (the \"All stores\" view)",
+  description: [
+    PREVIEW,
+    "",
+    LIST_VISIBILITY,
+    "",
+    ACROSS_STORES,
+    "",
+    "The same filters, order and response as `GET /stores/{storeId}/shifts`, plus `storeId`. Each shift names its `store`.",
+    "",
+    BLIND,
+  ].join("\n"),
+  security,
+  request: { query: listOrganizationShiftsQuerySchema },
+  responses: {
+    200: { description: "One page of shifts.", content: json(successEnvelope("OrganizationShiftListResponse", ShiftListDataSchema, "Shifts fetched successfully.")) },
+    400: validation400,
+    401: TENANT_AUTH_401,
+    403: store403,
+    500: server500,
+  },
+});
+
+const movementListDescription = (acrossStores: boolean) =>
+  [
+    PREVIEW,
+    "",
+    LIST_VISIBILITY,
+    ...(acrossStores ? ["", ACROSS_STORES] : []),
+    "",
+    "Every pay-in, pay-out and drop, **newest first**, paginated: the Movements tab of Cash Management, so the frontend does not have to load shifts one by one. Each row names its store, register and the cashier whose drawer it belongs to (`recordedBy` may be a manager).",
+    "",
+    "`from`/`to` filter on the movement's `date` (the store's local day it was recorded).",
+    ...(acrossStores ? [] : ["", "For every store at once, use `GET /cash-movements`."]),
+  ].join("\n");
+
+registry.registerPath({
+  method: "get",
+  path: `${API}/stores/{storeId}/cash-movements`,
+  tags,
+  summary: "List a store's cash movements (Movements tab)",
+  description: movementListDescription(false),
+  security,
+  request: { params: storeIdParam, query: listCashMovementsQuerySchema },
+  responses: {
+    200: { description: "One page of movements.", content: json(successEnvelope("CashMovementListResponse", CashMovementListDataSchema, "Cash movements fetched successfully.")) },
+    400: validation400,
+    401: TENANT_AUTH_401,
+    403: store403,
+    404: errorResponse("The store does not exist in your organization. No `code`.", "Store not found.", 404),
+    500: server500,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: `${API}/cash-movements`,
+  tags,
+  summary: "List cash movements across stores",
+  description: movementListDescription(true),
+  security,
+  request: { query: listOrganizationCashMovementsQuerySchema },
+  responses: {
+    200: { description: "One page of movements.", content: json(successEnvelope("OrganizationCashMovementListResponse", CashMovementListDataSchema, "Cash movements fetched successfully.")) },
+    400: validation400,
+    401: TENANT_AUTH_401,
+    403: store403,
     500: server500,
   },
 });
