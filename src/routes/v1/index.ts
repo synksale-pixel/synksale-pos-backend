@@ -7,6 +7,7 @@ import { Router, Request, Response } from "express";
 import { ApiResponse } from "../../utils/ApiResponse";
 import platformAuthRouter from "./platformAuth.routes";
 import platformOrganizationRouter from "./platformOrganization.routes";
+import platformAuditRouter from "./platformAudit.routes";
 import tenantAuthRouter from "./tenantAuth.routes";
 import userRouter from "./user.routes";
 import roleRouter from "./role.routes";
@@ -44,6 +45,7 @@ v1Router.get("/health", (_req: Request, res: Response) => {
 // Feature routers will be mounted here as they're built, e.g.:
 v1Router.use("/platform/auth", platformAuthRouter);
 v1Router.use("/platform/organizations", platformOrganizationRouter);
+v1Router.use("/platform/audit-logs", platformAuditRouter);
 v1Router.use("/auth", tenantAuthRouter);
 v1Router.use("/users", userRouter);
 v1Router.use("/roles", roleRouter);

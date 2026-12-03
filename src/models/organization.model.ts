@@ -27,6 +27,10 @@ export interface IOrganization {
   rejectedBy: mongoose.Types.ObjectId | null;
   rejectedAt: Date | null;
   rejectionReason: string | null;
+  /** Set while a Super Admin has suspended the organization (isActive false); cleared on reactivation. */
+  suspendedBy?: mongoose.Types.ObjectId | null;
+  suspendedAt?: Date | null;
+  suspensionReason?: string | null;
   /** Registered legal name printed on documents; falls back to `name` when null. */
   legalName: string | null;
   /** Arabic legal name for Saudi receipts and the ZATCA QR code. */
@@ -144,6 +148,19 @@ const organizationSchema = new Schema<IOrganization, OrganizationModel>(
       default: null,
     },
     rejectionReason: {
+      type: String,
+      default: null,
+    },
+    suspendedBy: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    suspendedAt: {
+      type: Date,
+      default: null,
+    },
+    suspensionReason: {
       type: String,
       default: null,
     },

@@ -2602,3 +2602,48 @@ review: B (breaks), C (blind close), D (store cash settings), the cash drawer fi
 
 Testing: `shiftValidator.test.ts` (13) and `phase4bContract.test.ts` (7: role seeding and sync,
 cash settings refused, Swagger paths and schemas). 1572 tests pass.
+
+---
+
+## 🛡️ Admin portal — Super Admin audit log, organization search and suspension (2026-12-03)
+
+The admin portal (repo `synk-sale-pos-admin-portal`) was blocked on small Super Admin endpoints.
+Agreed on 2026-12-01 as the first item before the 4b build. The billing filter waits for billing.
+
+### Organizations (`/platform/organizations`)
+
+1. **Search and sort:** `q` matches the name, contact email, applicant email or slug,
+   case-insensitive, anywhere in the text, matched literally (regex characters escaped, first
+   100 characters used). `sort=newest|oldest` by `createdAt`; unknown values mean newest.
+2. **Reviewer:** every Super Admin organization response (list, get, approve, reject, suspend,
+   reactivate) adds `reviewedBy: { id, name }` and `reviewedAt`: the approver on approved
+   organizations, the rejecter on rejected ones, null while pending. A deleted reviewer keeps
+   the id with `name: null`.
+3. **Suspend / reactivate:** `POST /:id/suspend { reason }` (5-500 chars) and
+   `POST /:id/reactivate`. Only `approved` organizations (`409 ORGANIZATION_NOT_APPROVED`);
+   `409 ORGANIZATION_ALREADY_SUSPENDED` / `ORGANIZATION_NOT_SUSPENDED` otherwise. Suspension
+   sets `isActive: false` plus `suspendedBy`, `suspendedAt`, `suspensionReason` (cleared on
+   reactivation; the audit log keeps the reason) and revokes every session of the organization,
+   so users sign in again after reactivation. The transition is one conditional update, so two
+   concurrent suspends cannot both succeed.
+4. **Refresh gap closed:** `POST /auth/refresh` did not check the organization. A suspended
+   organization's till could keep refreshing tokens that every call then refused (a refresh
+   loop). Refresh now refuses with 401 when the organization is not approved or suspended, the
+   same checks as the authenticate middleware.
+
+### Audit log (`GET /platform/audit-logs`)
+
+5. Every organization's entries, newest first, with `organization { id, name }`,
+   `actor { id, name, email }` and `target { id, label }` looked up by id. Soft-deleted users,
+   stores, roles and products still show by name; a deleted role falls back to the name in its
+   `before` snapshot. Filters: `category` (action prefix: user, role, store, product,
+   organization), `organizationId`, `from`/`to` (ISO, or a bare date = that UTC day). Lenient
+   like other lists: unknown category or malformed id → empty page.
+6. **Platform actions are audited:** `organization.approved`, `organization.rejected`,
+   `organization.suspended`, `organization.reactivated`, recorded under the organization acted
+   on with the Super Admin as actor (approve/reject had only a Winston log line before).
+7. New indexes `{createdAt: -1}` and `{organizationId: 1, createdAt: -1}` on `auditlogs`. Run
+   `npm run migrate` (its `sync:indexes` step) on deploy.
+
+Testing: `platformAdminPortal.test.ts` (28: search, sort, reviewer, suspend/reactivate with the
+refresh check and the race, audit log filters and labels, auth). 1600 tests pass.

@@ -24,3 +24,4 @@ import "./till.openapi";
 import "./shift.openapi";
 import "./platformAuth.openapi";
 import "./platformOrganization.openapi";
+import "./platformAudit.openapi";

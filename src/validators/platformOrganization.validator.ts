@@ -37,3 +37,15 @@ export const rejectOrganizationSchema = z.object({
       example: "Business registration documents could not be verified.",
     }),
 });
+
+export const suspendOrganizationSchema = z.object({
+  reason: z
+    .string()
+    .trim()
+    .min(5, { message: "Suspension reason must be at least 5 characters long." })
+    .max(500, { message: "Suspension reason must be at most 500 characters long." })
+    .openapi({
+      description: "Why the organization is suspended (5-500 chars). Stored on the organization until it is reactivated, and in the audit log.",
+      example: "Subscription payment overdue by 30 days.",
+    }),
+});

@@ -4,8 +4,9 @@
  *
  * SCOPE (deliberately narrow):
  * Only privileged administrative actions are recorded — role assignments, store access grants,
- * account activation/deactivation, invite revocation, store lifecycle, organization approval and
- * catalog price changes.
+ * account activation/deactivation, invite revocation, store lifecycle, catalog price changes, and
+ * the Super Admin's organization review (approve, reject, suspend, reactivate). For those platform
+ * actions organizationId is the organization acted on and actorUserId is the Super Admin.
  * Reads are not audited, and sales will not be either: a sale is its own ledger.
  */
 
@@ -30,7 +31,15 @@ export const AUDIT_ACTIONS = [
   "store.activated",
   "store.deactivated",
   "product.price_changed",
+  "organization.approved",
+  "organization.rejected",
+  "organization.suspended",
+  "organization.reactivated",
 ] as const;
+
+/** Audit categories: the part of an action before the dot. Used by the Super Admin audit viewer. */
+export const AUDIT_CATEGORIES = ["user", "role", "store", "product", "organization"] as const;
+export type AuditCategory = (typeof AUDIT_CATEGORIES)[number];
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -101,6 +110,10 @@ auditLogSchema.index({ organizationId: 1, targetId: 1, createdAt: -1 });
 
 /** Supports "what did this administrator do, newest first". */
 auditLogSchema.index({ organizationId: 1, actorUserId: 1, createdAt: -1 });
+
+/** Supports the Super Admin audit viewer: every organization, or one, newest first. */
+auditLogSchema.index({ createdAt: -1 });
+auditLogSchema.index({ organizationId: 1, createdAt: -1 });
 
 /**
  * The audit log is an append-only ledger: entries are never deleted, soft or otherwise, so it
