@@ -2647,3 +2647,54 @@ Agreed on 2026-12-01 as the first item before the 4b build. The billing filter w
 
 Testing: `platformAdminPortal.test.ts` (28: search, sort, reviewer, suspend/reactivate with the
 refresh check and the race, audit log filters and labels, auth). 1600 tests pass.
+
+---
+
+## 🧾 Sales — Phase 4b contract additions after the frontend sign-off (2026-12-03)
+
+The frontend signed off the 4b contract (PR #36) and built against it behind
+`VITE_FEATURE_SHIFT_API`. It asked for three additions, all accepted. Still contract preview:
+the routes answer 404 until the 4b implementation.
+
+### Additions
+
+1. **Cash movement lists** (the Movements tab of Cash Management):
+   `GET /stores/{storeId}/cash-movements` and `GET /cash-movements?storeId=` across stores.
+   Filters `type` (one or comma-separated), `reason`, `shiftId`, `registerId`, `q` (number,
+   note, reference, recorder's name; literal, case-insensitive), `from`/`to`, paging. Newest
+   first. Rows are `CashMovementListItem`: the movement plus `store`, `register` and `cashier`
+   (whose drawer; `recordedBy` may be a manager).
+2. **Shifts across stores:** `GET /shifts?storeId=` with the store list's filters. Chosen over
+   `storeId=all` on the store route, which would have made one path both store-scoped and not.
+   Shifts gain `store: { id, name }`.
+3. **Expected cash on counts:** `CashCount` gains `expectedCash`, `variance`, `varianceStatus`,
+   kept as they were at the moment of the count (tolerance of that moment). null on `opening`
+   counts, and null while hidden (running shift, caller without `shift:read`), like the shift's
+   `cash`. The `close` count matches the shift's figures.
+
+### Rules for the lists across stores
+
+- Every store the caller can access; a `storeId` they cannot access is 403.
+- Visibility per store: without `shift:read` in a store, only the caller's own shifts there and
+  the movements on them. A user with `shift:read` in one store and only `sale:create` in another
+  sees all of the first and their own in the second.
+- `from`/`to` are each store's local days: they filter on the shift's `date` and on a new
+  movement `date` (the store's local day recorded), so one query is right across time zones.
+
+### Answers to the frontend's questions
+
+- More decimals than the currency: refused with `400 VALIDATION_FAILED`, never rounded.
+- Register `currentShift` and `lastClosingCash` ship with the 4b implementation.
+- Force close: `shift:manage` at the store is all another person needs (no `sale:create`).
+  The Swagger "Who" lines now say so.
+- `REGISTER_BUSY` names the cashier in the message, with `{ shiftId, cashier }` in meta.
+- Store cash settings are set with `PATCH /stores/:storeId` (`cashSettings`).
+
+### For the 4b implementation (in addition to the earlier list)
+
+- `CashMovement` stores `date` and the recorder's name (for `q`), with indexes
+  `{organizationId, storeId, createdAt}` and `{organizationId, shiftId}`.
+- A `mid` count computes expected cash from the shift's running figures and stores the snapshot
+  with the count; the `close` count stores the same values as the shift.
+
+Testing: 2 validator tests, 1 contract test (404 previews) and new path and schema-field checks in the OpenAPI test. 1603 tests pass.

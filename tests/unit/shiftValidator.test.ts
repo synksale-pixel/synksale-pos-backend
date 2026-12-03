@@ -6,6 +6,9 @@ import { describe, expect, it } from "vitest";
 import {
   cashMovementSchema,
   closeShiftSchema,
+  listCashMovementsQuerySchema,
+  listOrganizationCashMovementsQuerySchema,
+  listOrganizationShiftsQuerySchema,
   listShiftsQuerySchema,
   openShiftSchema,
   startBreakSchema,
@@ -97,6 +100,26 @@ describe("listShiftsQuerySchema", () => {
     expect(listShiftsQuerySchema.safeParse({ from: "2026-12-01", to: "2026-12-07", variance: "short" }).success).toBe(true);
     expect(listShiftsQuerySchema.safeParse({ from: "01/12/2026" }).success).toBe(false);
     expect(listShiftsQuerySchema.safeParse({ variance: "off" }).success).toBe(false);
+  });
+});
+
+describe("list queries added after the frontend sign-off", () => {
+  const STORE = "665f1c2e8a4b3c0012ab3400";
+
+  it("GET /shifts takes the store list's filters plus an optional storeId", () => {
+    expect(listOrganizationShiftsQuerySchema.safeParse({}).success).toBe(true);
+    expect(listOrganizationShiftsQuerySchema.safeParse({ storeId: STORE, status: "open,on_break", variance: "short" }).success).toBe(true);
+    expect(listOrganizationShiftsQuerySchema.safeParse({ storeId: "all" }).success).toBe(false);
+  });
+
+  it("cash movement lists take type, reason, q and local dates", () => {
+    expect(
+      listCashMovementsQuerySchema.safeParse({ type: "pay_out", reason: "petty_cash", q: "PCV", from: "2026-12-01", to: "2026-12-07" }).success
+    ).toBe(true);
+    expect(listCashMovementsQuerySchema.safeParse({ reason: "lunch" }).success).toBe(false);
+    expect(listCashMovementsQuerySchema.safeParse({ from: "2026/12/01" }).success).toBe(false);
+    expect(listOrganizationCashMovementsQuerySchema.safeParse({ storeId: STORE, type: "drop" }).success).toBe(true);
+    expect(listOrganizationCashMovementsQuerySchema.safeParse({ storeId: "x" }).success).toBe(false);
   });
 });
 

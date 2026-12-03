@@ -226,6 +226,43 @@ export const listShiftsQuerySchema = z.object({
   limit: z.number().int().optional().openapi({ description: "Page size (default 20, max 100).", example: 20 }),
 });
 
+const storeFilter = objectIdField("storeId", "665f1c2e8a4b3c0012ab3400").optional().openapi({
+  description:
+    "Only this store. Omit for every store the caller can access (the \"All stores\" view). A store the caller cannot access is `403`.",
+});
+
+/** `GET /shifts`: the store list's filters across every store the caller can access. */
+export const listOrganizationShiftsQuerySchema = listShiftsQuerySchema.extend({ storeId: storeFilter });
+
+/** `GET /stores/{storeId}/cash-movements`: the Movements tab of Cash Management. */
+export const listCashMovementsQuerySchema = z.object({
+  type: z
+    .string()
+    .optional()
+    .openapi({
+      description: "One type or several, comma-separated: `pay_in`, `pay_out`, `drop`. Omit for all.",
+      example: "pay_out",
+    }),
+  reason: z.enum(ALL_REASONS).optional().openapi({ description: "Only this reason.", example: "petty_cash" }),
+  shiftId: objectIdField("shiftId", "665f1c2e8a4b3c0012ab4500").optional().openapi({ description: "Only this shift's movements." }),
+  registerId: objectIdField("registerId", "665f1c2e8a4b3c0012ab4200").optional().openapi({ description: "Only this register's movements." }),
+  q: z
+    .string()
+    .optional()
+    .openapi({
+      description:
+        "Case-insensitive match anywhere in the movement `number` (CM-00042), `note`, `reference` or the recorder's name. Matched literally; the first 100 characters are used.",
+      example: "PCV",
+    }),
+  from: dateOnly("2026-12-01", "Movements recorded on or after this date (the store's local day)."),
+  to: dateOnly("2026-12-07", "Movements recorded on or before this date (the store's local day, inclusive)."),
+  page: z.number().int().optional().openapi({ description: "1-based page number (default 1).", example: 1 }),
+  limit: z.number().int().optional().openapi({ description: "Page size (default 20, max 100).", example: 25 }),
+});
+
+/** `GET /cash-movements`: the same filters across every store the caller can access. */
+export const listOrganizationCashMovementsQuerySchema = listCashMovementsQuerySchema.extend({ storeId: storeFilter });
+
 export type OpenShiftInput = z.infer<typeof openShiftSchema>;
 export type StartBreakInput = z.infer<typeof startBreakSchema>;
 export type CloseShiftInput = z.infer<typeof closeShiftSchema>;

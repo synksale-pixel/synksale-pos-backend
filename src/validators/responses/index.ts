@@ -2095,11 +2095,23 @@ export const CashCountSchema = z
     lines: z
       .array(z.object({ value: money("20.000"), quantity: z.number().int().openapi({ example: 7 }) }))
       .openapi({ description: "The note-by-note count, highest value first. Empty when only a total was entered." }),
+    expectedCash: money(
+      "120.500",
+      "What the drawer should have held at the moment of the count (opening + cash sales − cash refunds + pay-ins − pay-outs − drops), kept as it was then. null on an `opening` count, and **null while hidden** (blind close): on a running shift, for a caller without `shift:read`."
+    ).nullable(),
+    variance: money("-0.500", "countedCash − expectedCash, signed. null when expectedCash is.").nullable(),
+    varianceStatus: z.enum(["balanced", "over", "short"]).nullable().openapi({
+      description: "Against the store's `cashSettings.tolerance` at the moment of the count. null when expectedCash is.",
+      example: "balanced",
+    }),
     countedBy: PersonRefSchema,
     countedAt: isoDate("2026-12-01T13:00:00.000Z"),
     notes: z.string().nullable().openapi({ example: null as unknown as string }),
   })
-  .openapi("CashCount");
+  .openapi("CashCount", {
+    description:
+      "A count of the drawer. `mid` and `close` counts carry the expected cash and variance at that moment, so the drawer screen can show \"short by 2.000 at 3 PM\" from server figures. The `close` count's figures equal the shift's `cash.expected`, `cash.variance` and `cash.varianceStatus`.",
+  });
 
 export const CashMovementSchema = z
   .object({
@@ -2115,11 +2127,26 @@ export const CashMovementSchema = z
     note: z.string().nullable().openapi({ example: "Milk and sugar for the staff room." }),
     reference: z.string().nullable().openapi({ example: "PCV-0042" }),
     recordedBy: PersonRefSchema,
+    date: z.string().openapi({ description: "The store's local date the movement was recorded (YYYY-MM-DD). The lists' `from`/`to` filter on it.", example: "2026-12-01" }),
     createdAt: isoDate("2026-12-01T10:30:00.000Z"),
   })
   .openapi("CashMovement", {
     description: "Final once saved. A mistake is fixed with an opposite movement (e.g. a `pay_in` with reason `correction`).",
   });
+
+/** A movement as the Movements tab lists it: with the names a table row shows. */
+export const CashMovementListItemSchema = CashMovementSchema.extend({
+  store: PersonRefSchema.openapi({ description: "The store: id and its current name.", example: { id: "665f1c2e8a4b3c0012ab3400", name: "Seef Mall" } }),
+  register: PersonRefSchema.openapi({ description: "The register: id and its current name.", example: { id: "665f1c2e8a4b3c0012ab4200", name: "Counter 2" } }),
+  cashier: PersonRefSchema.openapi({ description: "The cashier whose shift (drawer) it belongs to. May differ from `recordedBy` when a manager recorded it." }),
+}).openapi("CashMovementListItem");
+
+export const CashMovementListDataSchema = z
+  .object({
+    cashMovements: z.array(CashMovementListItemSchema).openapi({ description: "Newest first." }),
+    pagination: PaginationSchema,
+  })
+  .openapi("CashMovementListData");
 
 const ShiftCashSchema = z
   .object({
@@ -2147,6 +2174,7 @@ const shiftCore = {
   id: objectId("665f1c2e8a4b3c0012ab4500"),
   organizationId: objectId("665f1c2e8a4b3c0012ab3300"),
   storeId: objectId("665f1c2e8a4b3c0012ab3400"),
+  store: PersonRefSchema.openapi({ description: "The store: id and its current name (for the \"All stores\" view).", example: { id: "665f1c2e8a4b3c0012ab3400", name: "Seef Mall" } }),
   register: PersonRefSchema.openapi({ description: "The register: id and its current name.", example: { id: "665f1c2e8a4b3c0012ab4200", name: "Counter 2" } }),
   cashier: PersonRefSchema.openapi({ description: "Who opened (owns) the shift, with the name as it was at open." }),
   date: z.string().openapi({ description: "The store's local date the shift opened (YYYY-MM-DD).", example: "2026-12-01" }),

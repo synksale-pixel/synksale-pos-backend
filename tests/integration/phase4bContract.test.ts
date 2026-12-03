@@ -145,6 +145,10 @@ describe("OpenAPI document", () => {
     expect(methods("/shifts/{shiftId}/close")).toEqual(["post"]);
     expect(methods("/shifts/{shiftId}/counts")).toEqual(["post"]);
     expect(methods("/shifts/{shiftId}/cash-movements")).toEqual(["post"]);
+    // Added after the frontend sign-off: across stores, and the Movements tab.
+    expect(methods("/v1/shifts")).toEqual(["get"]);
+    expect(methods("/stores/{storeId}/cash-movements")).toEqual(["get"]);
+    expect(methods("/v1/cash-movements")).toEqual(["get"]);
     // The Cash Sessions screen uses the shift list (19-Nov review): no separate resource.
     expect(paths.filter((x) => x.includes("cash-sessions"))).toEqual([]);
 
@@ -169,9 +173,25 @@ describe("OpenAPI document", () => {
         "ShiftListData",
         "CashMovementData",
         "CashCountData",
+        "CashMovementListItem",
+        "CashMovementListData",
       ])
     );
+    const schemas = res.body.components.schemas;
+    const props = (name: string) => Object.keys(schemas[name].properties ?? schemas[name].allOf?.at(-1)?.properties ?? {});
+    expect(props("CashCount")).toEqual(expect.arrayContaining(["expectedCash", "variance", "varianceStatus"]));
+    expect(props("ShiftSummary")).toContain("store");
+    expect(props("CashMovement")).toContain("date");
+    expect(props("CashMovementListItem")).toEqual(expect.arrayContaining(["store", "register", "cashier"]));
     expect(res.body.tags.map((t: { name: string }) => t.name)).toContain("Shifts");
+  });
+
+  it("the preview list routes answer 404 until implemented", async () => {
+    // The store-level routes sit behind the stores router's authentication, like the other
+    // store shift previews, so only the top-level ones are checked unauthenticated here.
+    for (const path of ["/api/v1/shifts", "/api/v1/cash-movements"]) {
+      expect((await request.get(path)).status, path).toBe(404);
+    }
   });
 
   it("the shift's payment methods use wallet, not upi", async () => {
