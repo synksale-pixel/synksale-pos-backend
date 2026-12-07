@@ -1,13 +1,16 @@
 /**
- * Purpose: Shift Routes (Phase 4b-1).
+ * Purpose: Shift and Cash Drawer Routes (Phase 4b).
  * - storeShiftRouter, mounted at /stores/:storeId/shifts. Opening needs an ACTIVE store and
  *   `sale:create`; everything else lets a deactivated store through so its running shifts can
  *   still be read and closed. Per-shift rules (own shift, shift:read, shift:manage) are in the
  *   service.
  * - shiftRouter, mounted at /shifts: the caller's running shift, and the list across stores
  *   (an optional ?storeId= is verified by scopeToStore like a path store).
+ * - storeCashMovementRouter (/stores/:storeId/cash-movements) and cashMovementRouter
+ *   (/cash-movements): the Movements tab, per store and across stores. Recording a movement is
+ *   on the shift (POST .../shifts/:shiftId/cash-movements, with an Idempotency-Key header).
  *
- * The store router is mounted before the store stock router, whose scopeToStore refuses
+ * The store routers are mounted before the store stock router, whose scopeToStore refuses
  * deactivated stores.
  */
 
@@ -20,7 +23,14 @@ import {
   scopeToStore,
   scopeToStoreAllowInactive,
 } from "../../middleware/rbac.middleware";
-import { closeShiftSchema, openShiftSchema, startBreakSchema } from "../../validators/shift.validator";
+import { requireIdempotencyKey } from "../../middleware/idempotency.middleware";
+import {
+  cashMovementSchema,
+  closeShiftSchema,
+  midCountSchema,
+  openShiftSchema,
+  startBreakSchema,
+} from "../../validators/shift.validator";
 import {
   open,
   current,
@@ -30,6 +40,10 @@ import {
   breakStart,
   breakEnd,
   close,
+  midCount,
+  cashMovement,
+  movementsForStore,
+  movementsForOrganization,
 } from "../../controllers/shift.controller";
 
 // mergeParams: the :storeId of the mount path is what scopeToStore reads.
@@ -49,6 +63,15 @@ storeShiftRouter.post(
 );
 storeShiftRouter.post("/:shiftId/breaks/end", scopeToStoreAllowInactive, authorize("sale:create"), breakEnd);
 storeShiftRouter.post("/:shiftId/close", scopeToStoreAllowInactive, validateRequest(closeShiftSchema), close);
+// Who may count or move the drawer (own cashier or shift:manage) is decided in the service.
+storeShiftRouter.post("/:shiftId/counts", scopeToStoreAllowInactive, validateRequest(midCountSchema), midCount);
+storeShiftRouter.post(
+  "/:shiftId/cash-movements",
+  scopeToStoreAllowInactive,
+  validateRequest(cashMovementSchema),
+  requireIdempotencyKey,
+  cashMovement
+);
 
 export const shiftRouter = Router();
 
@@ -56,3 +79,20 @@ shiftRouter.use(authenticate);
 
 shiftRouter.get("/current", current);
 shiftRouter.get("/", scopeToStoreAllowInactive, authorizeAnyScope("sale:create", "shift:read"), listForOrganization);
+
+export const storeCashMovementRouter = Router({ mergeParams: true });
+
+storeCashMovementRouter.use(authenticate);
+
+storeCashMovementRouter.get("/", scopeToStoreAllowInactive, movementsForStore);
+
+export const cashMovementRouter = Router();
+
+cashMovementRouter.use(authenticate);
+
+cashMovementRouter.get(
+  "/",
+  scopeToStoreAllowInactive,
+  authorizeAnyScope("sale:create", "shift:read"),
+  movementsForOrganization
+);

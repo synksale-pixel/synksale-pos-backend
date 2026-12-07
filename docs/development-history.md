@@ -2758,3 +2758,47 @@ Testing: `shifts.test.ts` (32: open and its races, current, get, lists and per-s
 breaks and their race, close incl. variance, blind close, force close, close race, deactivated
 store, register guards, drawerOverLimit, the frontend checklist's shift steps); the 4b contract
 tests now check stored cash settings. 1636 tests pass.
+
+## 🧾 Sales — Phase 4b-2 cash drawer implemented (2026-12-07)
+
+The second half of Phase 4b, built to the signed-off contract (#36, #38). With it, every 4b
+route in Swagger is live and the frontend can turn on `VITE_FEATURE_SHIFT_API`.
+
+### Endpoints now live
+
+`POST /stores/:storeId/shifts/:shiftId/counts` (mid count),
+`POST /stores/:storeId/shifts/:shiftId/cash-movements` (pay-in, pay-out, drop; Idempotency-Key),
+`GET /stores/:storeId/cash-movements` and `GET /cash-movements` (the Movements tab). A shift's
+detail now returns its `cashMovements`, oldest first.
+
+### How it is built
+
+1. **`CashMovement` model** (organization + store scoped, never edited or deleted). Numbered
+   `CM-00001` per organization (new DocumentCounter type `cash_movement`). Carries the shift's
+   cashier (`cashierId`, `cashierName`) so the lists can name the drawer's owner and apply "own
+   shifts only" without a join; `recordedBy` may be a manager. `date` is the store's local day.
+2. **Recording a movement** runs inside the Idempotency-Key transaction: the shift is read with
+   the session, the pay-out limit (store `cashSettings.payOutLimit`, 0 = none) and the drawer
+   cash (pay-out or drop at most the expected cash) are checked, then the shift's
+   `payIns`/`payOuts`/`drops` is `$inc`ed (conditional on `status: open`), the number taken and
+   the movement saved, all or nothing. A concurrent sale, movement or close conflicts and retries.
+3. **Mid count** reads the shift inside its transaction like close, and pushes a `mid` count with
+   the expected cash, variance and status (store tolerance now) of that moment. It changes no
+   figures.
+4. **Who:** the shift's own cashier (with `sale:create`) or `shift:manage`, as for close. Both
+   need the shift `open`: `SHIFT_ON_BREAK` on a break, `SHIFT_CLOSED` after close.
+5. **Blind close:** the count's expected/variance and the shift's expected are null for a caller
+   without `shift:read` while the shift runs. `INSUFFICIENT_DRAWER_CASH` names the available cash
+   (message and `meta.available`) only to callers with `shift:read`.
+6. **Lists:** newest first; filters `type` (comma list), `reason`, `shiftId`, `registerId`, `q`
+   (number, note, reference, recorder's name; literal, first 100 characters), `from`/`to` on
+   `date`. Visibility as for shifts: everything where the caller has `shift:read`, their own
+   shifts' movements where they have only `sale:create` (shared `visibilityAcrossStores()`).
+
+### Deploy note
+
+Run `npm run migrate` (`sync:indexes` now includes `CashMovement`). No backfill.
+
+Testing: `cashDrawer.test.ts` (mid counts, movements incl. numbering, replay, limits, drawer
+cash, manager on another's drawer, drawer limit, close variance; lists and visibility). The 4b
+contract test's "404 until implemented" check is replaced by a sign-in check. 1651 tests pass.

@@ -1,14 +1,15 @@
 /**
- * Purpose: Shift Service (Phase 4b-1).
- * Opening, reading, listing, breaks and closing of shifts. The cash drawer's movements and mid
- * counts are 4b-2.
+ * Purpose: Shift Service (Phase 4b).
+ * Opening, reading, listing, breaks and closing of shifts (4b-1), and the cash drawer: mid counts,
+ * pay-ins, pay-outs, drops and the movement lists (4b-2).
  *
  * WHO MAY DO WHAT (permissions are resolved at the shift's store):
  * - open: `sale:create` (route) — the shift belongs to the caller;
  * - read one: the shift's own cashier, or `shift:read`;
- * - list: `sale:create` or `shift:read`; without `shift:read` only the caller's own shifts;
+ * - list shifts or movements: `sale:create` or `shift:read`; without `shift:read` only the
+ *   caller's own shifts (and the movements on them);
  * - breaks: the shift's own cashier only;
- * - close: the own cashier, or `shift:manage` (force close).
+ * - close, mid count, cash movement: the own cashier (with `sale:create`), or `shift:manage`.
  *
  * BLIND CLOSE: while a shift runs, its expected cash and variance (and those of its counts) are
  * null for a caller without `shift:read` at its store. A closed shift shows them to everyone.
@@ -16,11 +17,14 @@
  * CONCURRENCY: open claims the register (`currentShiftId: null` → the new shift) in the same
  * transaction that inserts the shift, and two partial unique indexes back "one running shift per
  * register / per cashier". State changes (break, close) are conditional updates on the state they
- * leave, so a double press gets the matching 409 instead of a second change.
+ * leave, so a double press gets the matching 409 instead of a second change. Counts and movements
+ * read the shift inside their transaction, so a concurrent sale, movement or close conflicts and
+ * the transaction retries against the drawer as it is then.
  */
 
 import mongoose from "mongoose";
 import { Shift, ShiftDocument, IShift, ICashCount, VarianceStatus } from "../models/shift.model";
+import { CashMovement, ICashMovement } from "../models/cashMovement.model";
 import { Register } from "../models/register.model";
 import { Store } from "../models/store.model";
 import { IUser } from "../models/user.model";
@@ -32,8 +36,20 @@ import { getCurrency } from "../config/currencies.config";
 import { logger } from "../config/logger.config";
 import { getOrganizationCurrency } from "./organization.service";
 import { getEffectivePermissions, storesWithPermission } from "./permission.service";
-import { SHIFT_STATUSES, VARIANCE_STATUSES } from "../validators/shift.validator";
-import type { CloseShiftInput, OpenShiftInput, StartBreakInput } from "../validators/shift.validator";
+import { nextDocumentNumber } from "./documentNumber.service";
+import {
+  CASH_MOVEMENT_REASONS,
+  CASH_MOVEMENT_TYPES,
+  SHIFT_STATUSES,
+  VARIANCE_STATUSES,
+} from "../validators/shift.validator";
+import type {
+  CashMovementInput,
+  CloseShiftInput,
+  MidCountInput,
+  OpenShiftInput,
+  StartBreakInput,
+} from "../validators/shift.validator";
 
 // ==========================================
 // The caller
@@ -160,9 +176,13 @@ interface ViewContext {
   seesExpected: Map<string, boolean>;
 }
 
-async function viewContext(actor: ShiftActor, shifts: IShift[]): Promise<ViewContext> {
-  const storeIds = [...new Set(shifts.map((shift) => String(shift.storeId)))];
-  const registerIds = [...new Set(shifts.map((shift) => String(shift.registerId)))];
+/** Names and visibility for shifts or movements (anything with a storeId and registerId). */
+async function viewContext(
+  actor: ShiftActor,
+  items: { storeId: mongoose.Types.ObjectId; registerId: mongoose.Types.ObjectId }[]
+): Promise<ViewContext> {
+  const storeIds = [...new Set(items.map((item) => String(item.storeId)))];
+  const registerIds = [...new Set(items.map((item) => String(item.registerId)))];
   const [decimals, stores, registers, sees] = await Promise.all([
     currencyDecimals(actor.organizationId),
     storeIds.length
@@ -203,7 +223,43 @@ function countView(count: ICashCount, hide: boolean, decimals: number) {
   };
 }
 
-function shiftView(shift: ShiftDocument | IShift & { _id: mongoose.Types.ObjectId }, ctx: ViewContext, full: boolean) {
+type MovementRecord = ICashMovement & { _id: mongoose.Types.ObjectId; createdAt?: Date };
+
+function movementView(movement: MovementRecord, decimals: number) {
+  return {
+    _id: movement._id,
+    id: movement._id,
+    number: movement.number,
+    shiftId: movement.shiftId,
+    storeId: movement.storeId,
+    registerId: movement.registerId,
+    type: movement.type,
+    amount: formatMoney(movement.amountMinor, decimals),
+    reason: movement.reason,
+    note: movement.note,
+    reference: movement.reference,
+    recordedBy: { id: movement.recordedById, name: movement.recordedByName },
+    date: movement.date,
+    createdAt: movement.createdAt,
+  };
+}
+
+/** A movement as the Movements tab lists it: with its store, register and drawer owner. */
+function movementListItem(movement: MovementRecord, ctx: ViewContext) {
+  return {
+    ...movementView(movement, ctx.decimals),
+    store: { id: movement.storeId, name: ctx.storeNames.get(String(movement.storeId)) ?? null },
+    register: { id: movement.registerId, name: ctx.registers.get(String(movement.registerId))?.name ?? null },
+    cashier: { id: movement.cashierId, name: movement.cashierName },
+  };
+}
+
+function shiftView(
+  shift: ShiftDocument | IShift & { _id: mongoose.Types.ObjectId },
+  ctx: ViewContext,
+  full: boolean,
+  movements: MovementRecord[] = []
+) {
   const { decimals } = ctx;
   const fmt = (minor: number) => formatMoney(minor, decimals);
   const now = new Date();
@@ -277,13 +333,19 @@ function shiftView(shift: ShiftDocument | IShift & { _id: mongoose.Types.ObjectI
   return {
     ...view,
     counts: shift.counts.map((count) => countView(count, hide, decimals)),
-    // Pay-ins, pay-outs and drops arrive with 4b-2.
-    cashMovements: [] as unknown[],
+    cashMovements: movements.map((movement) => movementView(movement, decimals)),
   };
 }
 
+/** One shift with its counts and its movements, oldest first. */
 async function viewOne(actor: ShiftActor, shift: ShiftDocument) {
-  return shiftView(shift, await viewContext(actor, [shift]), true);
+  const [ctx, movements] = await Promise.all([
+    viewContext(actor, [shift]),
+    CashMovement.find({ organizationId: shift.organizationId, storeId: shift.storeId, shiftId: shift._id })
+      .sort({ createdAt: 1, _id: 1 })
+      .lean<MovementRecord[]>(),
+  ]);
+  return shiftView(shift, ctx, true, movements);
 }
 
 // ==========================================
@@ -507,12 +569,12 @@ export async function listStoreShifts(actor: ShiftActor, storeId: string, query:
 }
 
 /**
- * Shifts across every store the caller can access ("All stores"). Visibility is per store: all
- * shifts where they hold `shift:read`, their own where they hold only `sale:create`.
+ * What the caller may see across stores, as `$or` branches on storeId / cashierId: everything in
+ * stores where they hold `shift:read`, their own shifts where they hold only `sale:create`. An
+ * empty list means the whole organization. Shift and movement rows both carry storeId and the
+ * drawer's cashierId, so one rule serves both lists.
  */
-export async function listOrganizationShifts(actor: ShiftActor, query: ListShiftsQuery & { storeId?: string }) {
-  if (query.storeId) return listStoreShifts(actor, query.storeId.toLowerCase(), query);
-
+async function visibilityAcrossStores(actor: ShiftActor, what: string): Promise<Record<string, unknown>[]> {
   const [reads, sells] = await Promise.all([
     storesWithPermission(actor.user, "shift:read"),
     storesWithPermission(actor.user, "sale:create"),
@@ -525,9 +587,16 @@ export async function listOrganizationShifts(actor: ShiftActor, query: ListShift
     if (reads.size) visibility.push({ storeId: { $in: [...reads].map((id) => new mongoose.Types.ObjectId(id)) } });
     if (sells === "all") visibility.push({ cashierId: own });
     else if (sells.size) visibility.push({ storeId: { $in: [...sells].map((id) => new mongoose.Types.ObjectId(id)) }, cashierId: own });
-    if (visibility.length === 0) throw forbidden("Listing shifts needs sale:create or shift:read.");
+    if (visibility.length === 0) throw forbidden(`Listing ${what} needs sale:create or shift:read.`);
   }
+  return visibility;
+}
 
+/** Shifts across every store the caller can access ("All stores"). */
+export async function listOrganizationShifts(actor: ShiftActor, query: ListShiftsQuery & { storeId?: string }) {
+  if (query.storeId) return listStoreShifts(actor, query.storeId.toLowerCase(), query);
+
+  const visibility = await visibilityAcrossStores(actor, "shifts");
   // cashierId and variance filter within what is visible (AND), so they never widen it.
   const filter: Record<string, unknown> = { ...shiftFilters(query, true), organizationId: actor.organizationId };
   if (visibility.length) filter.$or = visibility;
@@ -662,4 +731,285 @@ export async function closeShift(actor: ShiftActor, storeId: string, shiftId: st
     `Shift closed: ${shiftId} store=${storeId} org=${organizationId} by user=${actor.userId}${own ? "" : " (force close)"} variance=${closed.varianceMinor}`
   );
   return viewOne(actor, closed);
+}
+
+// ==========================================
+// Cash drawer (4b-2): mid counts and movements
+// ==========================================
+
+/** Counting or moving the drawer's cash: the own cashier with sale:create, or shift:manage. */
+async function assertMayHandleDrawer(actor: ShiftActor, storeId: string, shift: IShift, action: string) {
+  const own = isOwn(actor, shift);
+  if (own ? !(await can(actor, storeId, "sale:create")) : !(await can(actor, storeId, "shift:manage"))) {
+    throw forbidden(own ? `${action} needs sale:create at this store.` : `${action} on another cashier's shift needs shift:manage.`);
+  }
+}
+
+/** Counts and movements need the shift `open`: not closed, not on a break. */
+function assertOpenForDrawer(shift: Pick<IShift, "isOpen" | "status">) {
+  if (!shift.isOpen) throw shiftClosed();
+  if (shift.status === "on_break") {
+    throw ApiError.coded(409, "SHIFT_ON_BREAK", "This shift is on a break. End the break first.");
+  }
+}
+
+/**
+ * A mid-shift spot count. Recorded on the shift with the expected cash and variance of this
+ * moment (against the store's tolerance now); it changes no figures.
+ */
+export async function recordMidCount(actor: ShiftActor, storeId: string, shiftId: string, input: MidCountInput) {
+  const { organizationId } = actor;
+  const shift = await findShiftOrThrow(organizationId, storeId, shiftId);
+  await assertMayHandleDrawer(actor, storeId, shift, "Counting the drawer");
+  assertOpenForDrawer(shift);
+
+  const [decimals, store] = await Promise.all([
+    currencyDecimals(organizationId),
+    Store.findOne({ _id: storeId, organizationId }).select("cashSettings"),
+  ]);
+  const countedMinor = parseMoney(input.countedCash, decimals, "countedCash");
+  const lines = parseCountLines(input.count, countedMinor, decimals, "count");
+  const toleranceMinor = store?.cashSettings?.toleranceMinor ?? 0;
+
+  const countId = new mongoose.Types.ObjectId();
+  let counted!: ShiftDocument;
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      // Read inside the transaction, as close does: the expected cash is the drawer's now.
+      const current = await Shift.findOne({ _id: shift._id, organizationId, storeId }).session(session);
+      if (!current) throw shiftNotFound();
+      assertOpenForDrawer(current);
+
+      const expectedMinor = expectedCashMinor(current);
+      const varianceMinor = countedMinor - expectedMinor;
+      const updated = await Shift.findOneAndUpdate(
+        { _id: shift._id, organizationId, storeId, status: "open" },
+        {
+          $push: {
+            counts: {
+              _id: countId,
+              kind: "mid",
+              countedMinor,
+              lines,
+              expectedMinor,
+              varianceMinor,
+              varianceStatus: varianceStatusOf(varianceMinor, toleranceMinor),
+              countedById: actor.userId,
+              countedByName: actor.name,
+              countedAt: new Date(),
+              notes: input.notes ?? null,
+            },
+          },
+        },
+        { new: true, session }
+      );
+      if (!updated) throw shiftClosed();
+      counted = updated;
+    });
+  } finally {
+    await session.endSession();
+  }
+
+  const ctx = await viewContext(actor, [counted]);
+  const hide = counted.isOpen && !ctx.seesExpected.get(storeId);
+  const count = counted.counts.find((c) => c._id.equals(countId))!;
+  return { count: countView(count, hide, ctx.decimals), shift: shiftView(counted, ctx, false) };
+}
+
+const MOVEMENT_TOTALS = { pay_in: "payInsMinor", pay_out: "payOutsMinor", drop: "dropsMinor" } as const;
+
+/**
+ * A pay-in, pay-out or drop. Runs inside the Idempotency-Key transaction (`session`): the shift is
+ * read with the session, so the drawer checks use its cash as it is, and the movement, its number
+ * and the shift's running total commit together or not at all.
+ */
+export async function recordCashMovement(
+  actor: ShiftActor,
+  storeId: string,
+  shiftId: string,
+  input: CashMovementInput,
+  session: mongoose.ClientSession
+) {
+  const { organizationId } = actor;
+  if (!mongoose.isValidObjectId(shiftId)) throw ApiError.invalidField("shiftId", "shiftId must be a 24-character hex id.");
+  const shift = await Shift.findOne({ _id: shiftId, organizationId, storeId }).session(session);
+  if (!shift) throw shiftNotFound();
+  await assertMayHandleDrawer(actor, storeId, shift, "Recording a cash movement");
+  assertOpenForDrawer(shift);
+
+  const [decimals, store, seesExpected] = await Promise.all([
+    currencyDecimals(organizationId),
+    Store.findOne({ _id: storeId, organizationId }).select("cashSettings timezone"),
+    can(actor, storeId, "shift:read"),
+  ]);
+  if (!store) throw new ApiError(404, "Store not found.");
+  const fmt = (minor: number) => formatMoney(minor, decimals);
+  const amountMinor = parseMoney(input.amount, decimals, "amount");
+
+  const payOutLimitMinor = store.cashSettings?.payOutLimitMinor ?? 0;
+  if (input.type === "pay_out" && payOutLimitMinor > 0 && amountMinor > payOutLimitMinor) {
+    const message = `A pay-out can be at most ${fmt(payOutLimitMinor)} at this store.`;
+    throw ApiError.coded(409, "PAY_OUT_LIMIT_EXCEEDED", message, [
+      { field: "amount", code: "PAY_OUT_LIMIT_EXCEEDED", message, meta: { payOutLimit: fmt(payOutLimitMinor) } },
+    ]);
+  }
+
+  if (input.type !== "pay_in") {
+    const availableMinor = expectedCashMinor(shift);
+    if (amountMinor > availableMinor) {
+      // Blind close: only a caller who may see the expected cash learns how much there is.
+      const message = seesExpected
+        ? `The drawer is expected to hold only ${fmt(Math.max(0, availableMinor))}.`
+        : "This is more cash than the drawer is expected to hold.";
+      throw ApiError.coded(409, "INSUFFICIENT_DRAWER_CASH", message, [
+        {
+          field: "amount",
+          code: "INSUFFICIENT_DRAWER_CASH",
+          message,
+          ...(seesExpected ? { meta: { available: fmt(Math.max(0, availableMinor)) } } : {}),
+        },
+      ]);
+    }
+  }
+
+  const updated = await Shift.findOneAndUpdate(
+    { _id: shift._id, organizationId, storeId, status: "open" },
+    { $inc: { [MOVEMENT_TOTALS[input.type]]: amountMinor } },
+    { new: true, session }
+  );
+  if (!updated) throw shiftClosed();
+
+  const sequence = await nextDocumentNumber({ organizationId, type: "cash_movement" }, session);
+  const now = new Date();
+  const [movement] = await CashMovement.create(
+    [
+      {
+        organizationId,
+        storeId,
+        shiftId: shift._id,
+        registerId: shift.registerId,
+        cashierId: shift.cashierId,
+        cashierName: shift.cashierName,
+        number: `CM-${String(sequence).padStart(5, "0")}`,
+        type: input.type,
+        amountMinor,
+        reason: input.reason,
+        note: input.note ?? null,
+        reference: input.reference ?? null,
+        recordedById: actor.userId,
+        recordedByName: actor.name,
+        date: localDate(now, store.timezone),
+      },
+    ],
+    { session }
+  );
+
+  logger.info(
+    `Cash movement ${movement.number}: ${input.type} ${amountMinor} shift=${shift._id} store=${storeId} org=${organizationId} by user=${actor.userId}`
+  );
+  const ctx = await viewContext(actor, [updated]);
+  return {
+    cashMovement: movementView(movement.toObject() as MovementRecord, decimals),
+    shift: shiftView(updated, ctx, false),
+  };
+}
+
+// ==========================================
+// Cash drawer (4b-2): the Movements tab
+// ==========================================
+
+export interface ListCashMovementsQuery {
+  type?: string;
+  reason?: string;
+  shiftId?: string;
+  registerId?: string;
+  q?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  limit?: number;
+}
+
+const ALL_MOVEMENT_REASONS = [...new Set(Object.values(CASH_MOVEMENT_REASONS).flat())] as string[];
+const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Validates the movement list filters into Mongo conditions (without the store/visibility part). */
+function movementFilters(query: ListCashMovementsQuery) {
+  const and: Record<string, unknown>[] = [];
+  if (query.type !== undefined) {
+    const types = query.type.split(",").map((t) => t.trim()).filter(Boolean);
+    const bad = types.find((t) => !(CASH_MOVEMENT_TYPES as readonly string[]).includes(t));
+    if (bad || types.length === 0) {
+      throw ApiError.invalidField("type", `type must be one or more of: ${CASH_MOVEMENT_TYPES.join(", ")}.`);
+    }
+    and.push({ type: { $in: types } });
+  }
+  if (query.reason !== undefined) {
+    if (!ALL_MOVEMENT_REASONS.includes(query.reason)) {
+      throw ApiError.invalidField("reason", `reason must be one of: ${ALL_MOVEMENT_REASONS.join(", ")}.`);
+    }
+    and.push({ reason: query.reason });
+  }
+  for (const field of ["shiftId", "registerId"] as const) {
+    const value = query[field];
+    if (value === undefined) continue;
+    if (!mongoose.isValidObjectId(value)) throw ApiError.invalidField(field, `${field} must be a 24-character hex id.`);
+    and.push({ [field]: new mongoose.Types.ObjectId(value) });
+  }
+  const term = query.q?.trim().slice(0, 100);
+  if (term) {
+    const match = { $regex: escapeRegex(term), $options: "i" };
+    and.push({ $or: [{ number: match }, { note: match }, { reference: match }, { recordedByName: match }] });
+  }
+  const date: Record<string, string> = {};
+  for (const [field, op] of [["from", "$gte"], ["to", "$lte"]] as const) {
+    const value = query[field];
+    if (value === undefined) continue;
+    if (!DATE_ONLY.test(value)) throw ApiError.invalidField(field, "Use a date in the form YYYY-MM-DD.");
+    date[op] = value;
+  }
+  if (Object.keys(date).length) and.push({ date });
+  return and;
+}
+
+async function pageOfMovements(actor: ShiftActor, filter: Record<string, unknown>, query: ListCashMovementsQuery) {
+  const { page, limit, skip } = resolvePaging(query);
+  const [movements, total] = await Promise.all([
+    CashMovement.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean<MovementRecord[]>(),
+    CashMovement.countDocuments(filter),
+  ]);
+  const ctx = await viewContext(actor, movements);
+  return {
+    cashMovements: movements.map((movement) => movementListItem(movement, ctx)),
+    pagination: buildPaginationMeta(page, limit, total),
+  };
+}
+
+/** A store's pay-ins, pay-outs and drops, newest first. Without shift:read, only own shifts'. */
+export async function listStoreCashMovements(actor: ShiftActor, storeId: string, query: ListCashMovementsQuery) {
+  const seesAll = await can(actor, storeId, "shift:read");
+  if (!seesAll && !(await can(actor, storeId, "sale:create"))) {
+    throw forbidden("Listing cash movements needs sale:create or shift:read at this store.");
+  }
+  const and = movementFilters(query);
+  if (!seesAll) and.push({ cashierId: new mongoose.Types.ObjectId(actor.userId) });
+  const filter: Record<string, unknown> = { organizationId: actor.organizationId, storeId };
+  if (and.length) filter.$and = and;
+  return pageOfMovements(actor, filter, query);
+}
+
+/** Movements across every store the caller can access, with the same visibility as shifts. */
+export async function listOrganizationCashMovements(
+  actor: ShiftActor,
+  query: ListCashMovementsQuery & { storeId?: string }
+) {
+  if (query.storeId) return listStoreCashMovements(actor, query.storeId.toLowerCase(), query);
+
+  const visibility = await visibilityAcrossStores(actor, "cash movements");
+  const and = movementFilters(query);
+  if (visibility.length) and.push({ $or: visibility });
+  const filter: Record<string, unknown> = { organizationId: actor.organizationId };
+  if (and.length) filter.$and = and;
+  return runOrganizationWide(() => pageOfMovements(actor, filter, query));
 }

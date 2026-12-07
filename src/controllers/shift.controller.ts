@@ -1,5 +1,5 @@
 /**
- * Purpose: Shift Controller (Phase 4b-1).
+ * Purpose: Shift Controller (Phase 4b): shifts, and the cash drawer's counts and movements.
  * Store routes run after scopeToStore, which has verified the caller may access the store.
  * Who may act on which shift is decided in the service (own shift, shift:read, shift:manage).
  */
@@ -20,7 +20,12 @@ import {
   startBreak,
   endBreak,
   closeShift,
+  recordMidCount,
+  recordCashMovement,
+  listStoreCashMovements,
+  listOrganizationCashMovements,
 } from "../services/shift.service";
+import { sendIdempotent } from "./stock.controller";
 
 const actorOf = (req: Request) =>
   shiftActor(resolveOrganizationId(req, "work with shifts"), req.user as unknown as IUser & { _id: mongoose.Types.ObjectId });
@@ -83,4 +88,42 @@ export const breakEnd = asyncHandler(async (req: Request, res: Response) => {
 export const close = asyncHandler(async (req: Request, res: Response) => {
   const shift = await closeShift(actorOf(req), storeIdOf(req), req.params.shiftId, req.body);
   res.status(200).json(new ApiResponse(200, { shift }, "Shift closed successfully."));
+});
+
+export const midCount = asyncHandler(async (req: Request, res: Response) => {
+  const result = await recordMidCount(actorOf(req), storeIdOf(req), req.params.shiftId, req.body);
+  res.status(201).json(new ApiResponse(201, result, "Cash count recorded successfully."));
+});
+
+export const cashMovement = asyncHandler(async (req: Request, res: Response) => {
+  const actor = actorOf(req);
+  const storeId = storeIdOf(req);
+  await sendIdempotent(req, res, "Cash movement recorded successfully.", (session) =>
+    recordCashMovement(actor, storeId, req.params.shiftId, req.body, session)
+  );
+});
+
+const movementQuery = (req: Request) => ({
+  type: queryString(req.query.type),
+  reason: queryString(req.query.reason),
+  shiftId: queryString(req.query.shiftId),
+  registerId: queryString(req.query.registerId),
+  q: queryString(req.query.q),
+  from: queryString(req.query.from),
+  to: queryString(req.query.to),
+  page: queryNumber(req.query.page),
+  limit: queryNumber(req.query.limit),
+});
+
+export const movementsForStore = asyncHandler(async (req: Request, res: Response) => {
+  const result = await listStoreCashMovements(actorOf(req), storeIdOf(req), movementQuery(req));
+  res.status(200).json(new ApiResponse(200, result, "Cash movements fetched successfully."));
+});
+
+export const movementsForOrganization = asyncHandler(async (req: Request, res: Response) => {
+  const result = await listOrganizationCashMovements(actorOf(req), {
+    ...movementQuery(req),
+    storeId: queryString(req.query.storeId),
+  });
+  res.status(200).json(new ApiResponse(200, result, "Cash movements fetched successfully."));
 });
