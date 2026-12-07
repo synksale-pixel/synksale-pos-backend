@@ -1,10 +1,10 @@
 /**
  * Purpose: DocumentCounter model definition.
  * One counter per numbered series. Purchasing documents (purchase orders, goods receipts, vendor
- * bills, vendor payments, vendor returns and debit notes) have one series per organization. Sale
- * invoices and sale credit notes have one series per store and fiscal year. Numbers are taken
- * through nextDocumentNumber() (documentNumber.service) inside the transaction that creates the
- * document.
+ * bills, vendor payments, vendor returns and debit notes) and cash movements have one series per
+ * organization. Sale invoices and sale credit notes have one series per store and fiscal year.
+ * Numbers are taken through nextDocumentNumber() (documentNumber.service) inside the transaction
+ * that creates the document.
  */
 
 import mongoose, { Schema, Document } from "mongoose";
@@ -19,6 +19,7 @@ export const COUNTER_TYPES = [
   "vendor_payment",
   "vendor_return",
   "debit_note",
+  "cash_movement",
   ...SALE_COUNTER_TYPES,
 ] as const;
 export type CounterType = (typeof COUNTER_TYPES)[number];

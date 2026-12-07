@@ -1,6 +1,6 @@
 /**
- * Purpose: Swagger for Phase 4b shifts and the cash drawer. The shift routes are implemented
- * (4b-1); the cash drawer's counts, movements and movement lists are contract preview until 4b-2.
+ * Purpose: Swagger for Phase 4b shifts (4b-1) and the cash drawer: counts, movements and the
+ * movement lists (4b-2).
  */
 import { registry, z } from "../config/openapi.registry";
 import {
@@ -31,9 +31,6 @@ const security = [{ tenantBearerAuth: [] }];
 const tags = ["Shifts"];
 const base = `${API}/stores/{storeId}/shifts`;
 const path = `${base}/{shiftId}`;
-
-export const PREVIEW =
-  "**Contract preview (Phase 4b-2):** documented for frontend sign-off; the route answers 404 until the cash drawer implementation ships.";
 
 const storeIdParam = z.object({
   storeId: z.string().openapi({ description: "Store ID (24-char hex ObjectId).", example: "665f1c2e8a4b3c0012ab3400" }),
@@ -191,7 +188,7 @@ registry.registerPath({
   description: [
     "**Who:** the shift's own cashier, or `shift:read` at the store.",
     "",
-    "`cashMovements` is always empty until the cash drawer ships (4b-2).",
+    "`counts` (opening, mid, close) and `cashMovements` (pay-ins, pay-outs, drops) are oldest first.",
     "",
     BLIND,
   ].join("\n"),
@@ -333,8 +330,6 @@ registry.registerPath({
   tags,
   summary: "Record a mid-shift cash count",
   description: [
-    PREVIEW,
-    "",
     OWNER_RULE,
     "",
     "A spot check (kind `mid`). It is recorded on the shift and changes no figures: expected cash still comes from the float, sales and movements.",
@@ -372,8 +367,6 @@ registry.registerPath({
   tags,
   summary: "Record a pay-in, pay-out or drop",
   description: [
-    PREVIEW,
-    "",
     OWNER_RULE,
     "",
     "Cash put into or taken out of the drawer other than by a sale: `pay_in` (change float, from the safe, a correction), `pay_out` (petty cash, a supplier, a refund outside the POS, staff) or `drop` (to the safe, a bank deposit). The reason must fit the type; `other` needs a `note`. Numbered `CM-00001` across the organization.",
@@ -467,8 +460,6 @@ registry.registerPath({
 
 const movementListDescription = (acrossStores: boolean) =>
   [
-    PREVIEW,
-    "",
     LIST_VISIBILITY,
     ...(acrossStores ? ["", ACROSS_STORES] : []),
     "",

@@ -5,7 +5,7 @@
  * cash count. Selling needs a running shift (4c), and every sale and cash movement points at one.
  *
  * Money is stored in minor units. The cash figures are kept as running totals that sales (4c),
- * refunds (4d) and cash movements (4b-2) `$inc` in their own transactions, so expected cash is
+ * refunds (4d) and cash movements `$inc` in their own transactions, so expected cash is
  * always opening + salesCash − refundsCash + payIns − payOuts − drops, never re-summed.
  *
  * Counts (opening, mid, close) are embedded: a shift has a handful. Each keeps the expected cash

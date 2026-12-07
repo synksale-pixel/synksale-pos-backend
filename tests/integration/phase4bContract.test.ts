@@ -197,12 +197,8 @@ describe("OpenAPI document", () => {
     expect(res.body.tags.map((t: { name: string }) => t.name)).toContain("Shifts");
   });
 
-  it("the 4b-2 preview list route answers 404 until implemented", async () => {
-    // The store-level routes sit behind the stores router's authentication, like the other
-    // store shift previews, so only the top-level ones are checked unauthenticated here.
-    for (const path of ["/api/v1/cash-movements"]) {
-      expect((await request.get(path)).status, path).toBe(404);
-    }
+  it("the cash movement list needs sign-in (implemented in 4b-2)", async () => {
+    expect((await request.get("/api/v1/cash-movements")).status).toBe(401);
   });
 
   it("the shift's payment methods use wallet, not upi", async () => {
