@@ -241,6 +241,19 @@ export const OrganizationProfileSchema = z
           example: 10,
         }),
       }),
+      loyalty: z
+        .object({
+          enabled: z.boolean().openapi({ example: false }),
+          earnPoints: z.number().int().openapi({ example: 1 }),
+          earnPer: z.string().openapi({ description: "Money paid per earnPoints.", example: "100.000" }),
+          pointValue: z.string().openapi({ description: "Money one point takes off a bill.", example: "0.100" }),
+          minRedeemPoints: z.number().int().openapi({ example: 100 }),
+          maxRedeemPercent: z.number().int().openapi({ example: 50 }),
+          expiryMonths: z.number().int().openapi({ description: "0 = points never expire.", example: 12 }),
+        })
+        .openapi("LoyaltySettings", {
+          description: "The loyalty points programme, with defaults filled in for fields never saved. Shared by every store.",
+        }),
     }),
     cashRoundingSteps: z.array(z.string()).openapi({
       description: "The cash rounding steps allowed for this currency, for the settings form.",
@@ -2241,3 +2254,58 @@ export const CashMovementDataSchema = z
 export const CashCountDataSchema = z
   .object({ count: CashCountSchema, shift: ShiftSummarySchema })
   .openapi("CashCountData");
+
+// ---------- Loyalty points (customer accounts) ----------
+
+export const LoyaltyRowSchema = z
+  .object({
+    id: objectId("665f1c2e8a4b3c0012ab4600"),
+    type: z.enum(["earn", "redeem", "reverse_earn", "restore_redeem", "adjust"]).openapi({ example: "adjust" }),
+    points: z.number().int().openapi({ description: "Signed: + adds, − takes away.", example: -50 }),
+    at: isoDate("2026-12-07T10:30:00.000Z"),
+    expiresAt: isoDate("2027-12-07T10:30:00.000Z").nullable().openapi({
+      description: "When the points this row added expire, fixed when they were added. null for rows that take points away, and when points never expire.",
+    }),
+    saleId: objectId("665f1c2e8a4b3c0012ab4700").nullable().openapi({ description: "The sale (from 4c)." }),
+    returnId: objectId("665f1c2e8a4b3c0012ab4800").nullable().openapi({ description: "The return (from 4d)." }),
+    storeId: objectId("665f1c2e8a4b3c0012ab3400").nullable().openapi({ description: "Where it happened; null for adjustments." }),
+    reason: z.string().nullable().openapi({ description: "An adjustment's reason.", example: "Goodwill: late delivery" }),
+    actor: z
+      .object({ id: objectId("665f1c2e8a4b3c0012ab1100"), name: z.string().nullable().openapi({ example: "Maryam Ali" }) })
+      .nullable()
+      .openapi({ description: "Who made an adjustment; null for sale and return rows." }),
+  })
+  .openapi("LoyaltyRow");
+
+const loyaltyBalanceFields = {
+  balance: z.number().int().openapi({
+    description: "Points available: live points minus any debt. Can be negative after a return took back points already spent; new points pay that off first.",
+    example: 709,
+  }),
+  expiringSoon: z
+    .object({ points: z.number().int().openapi({ example: 200 }), at: isoDate("2026-12-20T00:00:00.000Z") })
+    .nullable()
+    .openapi({ description: "Points expiring within 30 days, and the earliest date; null when none." }),
+  expired: z.number().int().openapi({ description: "Points that expired unused.", example: 0 }),
+};
+
+export const LoyaltyAccountDataSchema = z
+  .object({
+    ...loyaltyBalanceFields,
+    rows: z.array(LoyaltyRowSchema).openapi({ description: "The points history, newest first, paginated." }),
+    pagination: PaginationSchema,
+  })
+  .openapi("LoyaltyAccountData");
+
+export const LoyaltyBalancesDataSchema = z
+  .object({
+    balances: z.record(z.number().int()).openapi({
+      description: "Balance per requested customer id; 0 for customers without points.",
+      example: { "665f1c2e8a4b3c0012ab4300": 709, "665f1c2e8a4b3c0012ab4301": 0 },
+    }),
+  })
+  .openapi("LoyaltyBalancesData");
+
+export const LoyaltyAdjustDataSchema = z
+  .object({ ...loyaltyBalanceFields, entry: LoyaltyRowSchema.openapi({ description: "The adjustment row just written." }) })
+  .openapi("LoyaltyAdjustData");

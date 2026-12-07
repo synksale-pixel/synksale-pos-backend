@@ -23,6 +23,8 @@ import {
 } from "../config/currencies.config";
 import type { UpdateOrganizationInput } from "../validators/organization.validator";
 import { taxIdProblem } from "../utils/taxId";
+import { formatMoney, parseMoney } from "../utils/money";
+import type { LoyaltySettings } from "./loyaltyRules";
 import { hasSaleNumbers } from "./documentNumber.service";
 
 async function findOrganizationOrThrow(organizationId: string): Promise<OrganizationDocument> {
@@ -49,11 +51,37 @@ export function salesSettings(organization: Pick<OrganizationDocument, "settings
   };
 }
 
+/**
+ * The organization's loyalty programme with defaults filled in for fields never saved: off,
+ * 1 point per 100 paid, a point worth 0.10, 100 points before use, at most 50% of a bill, points
+ * expire after 12 months. Money in minor units of the organization's currency.
+ */
+export function loyaltySettings(organization: Pick<OrganizationDocument, "settings">): LoyaltySettings {
+  const scale = 10 ** getCurrency(organization.settings.currency).decimals;
+  const loyalty = organization.settings.loyalty;
+  return {
+    enabled: loyalty?.enabled ?? false,
+    earnPoints: loyalty?.earnPoints ?? 1,
+    earnPerMinor: loyalty?.earnPerMinor ?? 100 * scale,
+    pointValueMinor: loyalty?.pointValueMinor ?? scale / 10,
+    minRedeemPoints: loyalty?.minRedeemPoints ?? 100,
+    maxRedeemPercent: loyalty?.maxRedeemPercent ?? 50,
+    expiryMonths: loyalty?.expiryMonths ?? 12,
+  };
+}
+
+/** The organization's loyalty programme, read fresh (for the loyalty endpoints and checkout). */
+export async function getLoyaltySettings(organizationId: string) {
+  const organization = await findOrganizationOrThrow(organizationId);
+  return { settings: loyaltySettings(organization), decimals: getCurrency(organization.settings.currency).decimals };
+}
+
 /** The response shape: the profile plus the currency details clients need to format money. */
 function toProfile(organization: OrganizationDocument) {
   const currency = getCurrency(organization.settings.currency);
   const country = getCountryForCurrency(currency.code);
   const sales = salesSettings(organization);
+  const loyalty = loyaltySettings(organization);
   return {
     id: organization._id.toString(),
     name: organization.name,
@@ -75,6 +103,15 @@ function toProfile(organization: OrganizationDocument) {
         paymentMethods: sales.paymentMethods,
         cashRounding: sales.cashRounding,
         maxDiscountPercent: sales.maxDiscountPercent,
+      },
+      loyalty: {
+        enabled: loyalty.enabled,
+        earnPoints: loyalty.earnPoints,
+        earnPer: formatMoney(loyalty.earnPerMinor, currency.decimals),
+        pointValue: formatMoney(loyalty.pointValueMinor, currency.decimals),
+        minRedeemPoints: loyalty.minRedeemPoints,
+        maxRedeemPercent: loyalty.maxRedeemPercent,
+        expiryMonths: loyalty.expiryMonths,
       },
     },
     cashRoundingSteps: [...currency.cashRoundingSteps],
@@ -254,9 +291,28 @@ export async function updateOrganization(
     $set["settings.sales.maxDiscountPercent"] = settings.sales.maxDiscountPercent;
   }
 
+  // ---- Loyalty ----
+  const loyalty = settings?.loyalty;
+  const $unset: Record<string, ""> = {};
+  for (const field of ["enabled", "earnPoints", "minRedeemPoints", "maxRedeemPercent", "expiryMonths"] as const) {
+    if (loyalty?.[field] !== undefined) $set[`settings.loyalty.${field}`] = loyalty[field];
+  }
+  const decimals = getCurrency(currencyCode).decimals;
+  for (const [field, stored] of [["earnPer", "earnPerMinor"], ["pointValue", "pointValueMinor"]] as const) {
+    const value = loyalty?.[field];
+    if (value !== undefined) {
+      const minor = parseMoney(value, decimals, `settings.loyalty.${field}`);
+      if (minor <= 0) throw ApiError.invalidField(`settings.loyalty.${field}`, `${field} must be greater than zero.`);
+      $set[`settings.loyalty.${stored}`] = minor;
+    } else if (currencyChanges) {
+      // Minor units of the old currency mean nothing in the new one: back to the default.
+      $unset[`settings.loyalty.${stored}`] = "";
+    }
+  }
+
   const updated = await Organization.findByIdAndUpdate(
     organizationId,
-    { $set },
+    { $set, ...(Object.keys($unset).length ? { $unset } : {}) },
     { new: true, runValidators: true }
   );
   if (!updated) {
