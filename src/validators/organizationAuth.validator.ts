@@ -124,6 +124,18 @@ export const updateMeSchema = z
     message: "Provide at least one of firstName or lastName.",
   });
 
+/** POST /auth/verify-password: the till lock screen's unlock. Strict: only the password. */
+export const verifyPasswordSchema = z
+  .object({
+    password: z
+      .string()
+      .min(1, { message: "Password is required." })
+      .max(200, { message: "Password must be at most 200 characters long." })
+      .openapi({ description: "The signed-in user's password.", example: "SecurePassword123" }),
+  })
+  .strict({ message: "Unknown field. Only password is accepted." })
+  .openapi("VerifyPasswordInput");
+
 /** POST /auth/change-password */
 export const changePasswordSchema = z
   .object({

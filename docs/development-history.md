@@ -2802,3 +2802,20 @@ Run `npm run migrate` (`sync:indexes` now includes `CashMovement`). No backfill.
 Testing: `cashDrawer.test.ts` (mid counts, movements incl. numbering, replay, limits, drawer
 cash, manager on another's drawer, drawer limit, close variance; lists and visibility). The 4b
 contract test's "404 until implemented" check is replaced by a sign-in check. 1651 tests pass.
+
+## 🔐 Auth — POST /auth/verify-password for the till lock screen (2026-12-07)
+
+Asked for in the frontend's updates log (Backend Handbook, "Till screen lock", 3 Dec). The lock
+screen used to unlock by calling `POST /auth/login`, which added a refresh-token session on every
+unlock.
+
+- `POST /auth/verify-password { password }`: authenticated, strict body. Correct → **204** with no
+  body; creates no session and changes nothing.
+- Wrong → **400 `VALIDATION_FAILED` on `password`**, not the 401 the note suggested: as for
+  change-password, a 401 would trip the frontend's refresh/logout interceptor on the first wrong
+  try. The till keeps counting wrong attempts and signs out after 5.
+- Not rate limited yet: it must be covered when the sign-in rate limit and lockout ship (still
+  deferred).
+- The note's other ask (login's `organization` includes `slug`) was already true.
+
+Testing: 4 tests in `tenantSelfService.test.ts`. 1655 tests pass.
