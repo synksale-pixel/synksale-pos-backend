@@ -1,7 +1,8 @@
 /**
  * Purpose: Tenant self-service auth: `storeRole` on GET /auth/me, PATCH /auth/me (name only,
  * strict) and POST /auth/change-password (verifies the current password, signs out every other
- * device and returns a fresh token pair for this one).
+ * device and returns a fresh token pair for this one), and POST /auth/verify-password (the till
+ * lock screen's unlock: 204, no session).
  */
 
 import { beforeEach, describe, expect, it } from "vitest";
@@ -245,5 +246,49 @@ describe("POST /auth/change-password", () => {
       .post(`${BASE}/change-password`)
       .send({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD });
     expect(res.status).toBe(401);
+  });
+});
+
+describe("POST /auth/verify-password", () => {
+  const verify = (token: string, body: unknown) => request.post(`${BASE}/verify-password`).set(auth(token)).send(body as object);
+
+  it("answers 204 for the right password and creates no session", async () => {
+    const { accessToken } = await login(CASHIER_EMAIL);
+    const before = (await User.findById(cashierId).select("+refreshTokens"))!.refreshTokens.length;
+
+    const res = await verify(accessToken, { password: PASSWORD });
+    expect(res.status, JSON.stringify(res.body)).toBe(204);
+    expect(res.body).toEqual({});
+
+    const after = (await User.findById(cashierId).select("+refreshTokens"))!.refreshTokens.length;
+    expect(after).toBe(before);
+  });
+
+  it("answers 400 on password (not 401) for a wrong password, and the session keeps working", async () => {
+    const { accessToken } = await login(CASHIER_EMAIL);
+    const res = await verify(accessToken, { password: "WrongPassword1" });
+    expect([res.status, res.body.code]).toEqual([400, "VALIDATION_FAILED"]);
+    expect(res.body.errors[0]).toMatchObject({ field: "password", message: "Password is incorrect." });
+    await request.get(`${BASE}/me`).set(auth(accessToken)).expect(200);
+  });
+
+  it("checks the signed-in user's own password, not another user's", async () => {
+    const { accessToken } = await login(CASHIER_EMAIL);
+    // Both users start with the same password; changing the admin's must not affect the cashier's check.
+    await request
+      .post(`${BASE}/change-password`)
+      .set(auth((await login(ADMIN_EMAIL)).accessToken))
+      .send({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD })
+      .expect(200);
+    expect((await verify(accessToken, { password: PASSWORD })).status).toBe(204);
+    expect((await verify(accessToken, { password: NEW_PASSWORD })).status).toBe(400);
+  });
+
+  it("needs sign-in and refuses a missing password or unknown fields", async () => {
+    expect((await request.post(`${BASE}/verify-password`).send({ password: PASSWORD })).status).toBe(401);
+    const { accessToken } = await login(CASHIER_EMAIL);
+    expect((await verify(accessToken, {})).status).toBe(400);
+    expect((await verify(accessToken, { password: "" })).status).toBe(400);
+    expect((await verify(accessToken, { password: PASSWORD, email: CASHIER_EMAIL })).status).toBe(400);
   });
 });

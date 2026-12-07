@@ -11,6 +11,7 @@ import {
   tenantLoginSchema,
   updateMeSchema,
   changePasswordSchema,
+  verifyPasswordSchema,
 } from "../../validators/organizationAuth.validator";
 import {
   refreshSchema,
@@ -25,6 +26,7 @@ import {
   me,
   updateMe,
   changePassword,
+  verifyPassword,
 } from "../../controllers/tenantAuth.controller";
 
 const tenantAuthRouter = Router();
@@ -44,6 +46,12 @@ tenantAuthRouter.post(
   authenticate,
   validateRequest(changePasswordSchema),
   changePassword
+);
+tenantAuthRouter.post(
+  "/verify-password",
+  authenticate,
+  validateRequest(verifyPasswordSchema),
+  verifyPassword
 );
 
 export default tenantAuthRouter;

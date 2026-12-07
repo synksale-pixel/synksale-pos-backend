@@ -490,6 +490,33 @@ export const updateMe = asyncHandler(async (req: Request, res: Response) => {
 });
 
 /**
+ * Verify Password (till lock screen):
+ * Checks the signed-in user's password and answers 204 with no body. It creates no session and
+ * changes nothing, so unlocking the till does not add a refresh token as signing in again would.
+ *
+ * A wrong password is a 400 on `password`, not a 401 (as for change-password): a 401 would trip
+ * the client's refresh/logout interceptor. The till counts wrong attempts and signs out itself.
+ * Not rate limited yet: it is covered by the sign-in rate limit and lockout when those ship.
+ */
+export const verifyPassword = asyncHandler(
+  async (req: Request, res: Response) => {
+    const { password } = req.body as { password: string };
+    const ipAddress =
+      req.ip || req.headers["x-forwarded-for"] || req.socket.remoteAddress;
+
+    const user = await User.findById(req.user!._id).select("+passwordHash");
+    if (!user || !(await user.comparePassword(password))) {
+      logger.warn(
+        `[TENANT_AUTH] Failed password check (till unlock) for user: ${req.user!._id} from IP: ${ipAddress}`
+      );
+      throw ApiError.invalidField("password", "Password is incorrect.");
+    }
+
+    res.status(204).send();
+  }
+);
+
+/**
  * Change Password:
  * Verifies the current password, then in ONE atomic update stores the new hash and replaces every
  * refresh token with a single fresh one for this device. Every other device is signed out (its

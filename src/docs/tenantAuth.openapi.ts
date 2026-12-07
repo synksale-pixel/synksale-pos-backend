@@ -4,6 +4,7 @@ import {
   tenantLoginSchema,
   updateMeSchema,
   changePasswordSchema,
+  verifyPasswordSchema,
 } from "../validators/organizationAuth.validator";
 import {
   refreshSchema,
@@ -257,6 +258,34 @@ registry.registerPath({
       409,
       "PASSWORD_CHANGED_CONCURRENTLY"
     ),
+    500: server500,
+  },
+});
+
+registry.registerPath({
+  method: "post",
+  path: `${API}/auth/verify-password`,
+  tags,
+  summary: "Check my password (till lock screen)",
+  description: [
+    "Requires a **tenant** bearer token. Checks the signed-in user's password and answers **204** with no body. It creates no session, returns no tokens and changes nothing: use it to unlock the till instead of signing in again (which adds a session per unlock).",
+    "",
+    "A wrong password is a **400** `VALIDATION_FAILED` on field `password` (not 401, so the refresh/logout interceptor does not fire); show it on the lock screen. The till counts wrong attempts and signs out after its limit.",
+    "",
+    "To let a different cashier take over, sign out and sign in as them (\"Not you? Sign out\").",
+  ].join("\n"),
+  security,
+  request: { body: { required: true, content: json(verifyPasswordSchema) } },
+  responses: {
+    204: { description: "The password is correct. No body." },
+    400: errorResponse(
+      "Validation failed, or the password is wrong (`errors[0].field` = `password`).",
+      "Request Validation Failed: password: Password is incorrect.",
+      400,
+      "VALIDATION_FAILED",
+      [{ field: "password", code: "VALIDATION_FAILED", message: "Password is incorrect." }]
+    ),
+    401: TENANT_AUTH_401,
     500: server500,
   },
 });
