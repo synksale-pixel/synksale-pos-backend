@@ -2309,3 +2309,184 @@ export const LoyaltyBalancesDataSchema = z
 export const LoyaltyAdjustDataSchema = z
   .object({ ...loyaltyBalanceFields, entry: LoyaltyRowSchema.openapi({ description: "The adjustment row just written." }) })
   .openapi("LoyaltyAdjustData");
+
+// ---------- Sales (Phase 4c, contract) ----------
+
+const SaleTaxComponentSchema = z
+  .object({
+    name: z.string().openapi({ example: "CGST" }),
+    rate: z.number().openapi({ example: 9 }),
+    amount: money("0.090"),
+  })
+  .openapi("SaleTaxComponent");
+
+export const SaleLineSchema = z
+  .object({
+    id: objectId("665f1c2e8a4b3c0012ab5110"),
+    lineNo: z.number().int().openapi({ description: "1-based, in the order sent.", example: 1 }),
+    variantId: objectId("665f1c2e8a4b3c0012ab2100"),
+    productId: objectId("665f1c2e8a4b3c0012ab2000"),
+    name: z.string().openapi({ description: "Name as sold (variant display name), kept for reprints.", example: "Arabic Coffee 250g" }),
+    nameAr: z.string().nullable().openapi({ example: "قهوة عربية" }),
+    sku: z.string().nullable().openapi({ example: "COF-250" }),
+    hsnOrSac: z.string().nullable().openapi({ description: "Printed on Indian tax invoices.", example: "0901" }),
+    unit: z.string().openapi({ example: "pcs" }),
+    quantity: z.number().openapi({ example: 2 }),
+    listPrice: money("1.250", "The variant's selling price at the moment of sale."),
+    unitPrice: money("1.250", "The price charged per unit: the list price, or the overridden one."),
+    priceOverridden: z.boolean().openapi({ example: false }),
+    grossAmount: money("2.500", "unitPrice × quantity, rounded."),
+    lineDiscount: money("0.250", "This line's own discount."),
+    cartDiscountShare: money("0.100", "This line's share of the cart discount."),
+    loyaltyShare: money("0.050", "This line's share of the loyalty points' value."),
+    taxPreference: z.enum(["standard", "zero_rated", "exempt", "out_of_scope"]).openapi({ example: "standard" }),
+    taxRate: z
+      .object({ id: objectId("665f1c2e8a4b3c0012ab1900"), name: z.string().openapi({ example: "VAT 10%" }), rate: z.number().openapi({ example: 10 }) })
+      .nullable()
+      .openapi({ description: "The rate used, copied at sale time. null when the line is not taxed (zero-rated, exempt, out of scope, or a plain receipt)." }),
+    taxableAmount: money("1.918", "The line's value before VAT, after all discounts and points."),
+    taxAmount: money("0.192", "VAT on the line, rounded half up. Sums to the sale's taxTotal."),
+    taxComponents: z.array(SaleTaxComponentSchema).openapi({ description: "VAT split by component (CGST and SGST in India); empty when untaxed." }),
+    total: money("2.110", "What the line costs the customer, VAT included."),
+    stockAfter: z.number().nullable().openapi({
+      description: "Stock left at this store after the sale; null for untracked items. Negative means the sale took more than the system had: the item needs a recount.",
+      example: 14,
+    }),
+    note: z.string().nullable().openapi({ example: null as unknown as string }),
+  })
+  .openapi("SaleLine");
+
+const SaleTaxBreakdownSchema = z
+  .object({
+    name: z.string().openapi({ description: "Rate or component name.", example: "VAT 10%" }),
+    rate: z.number().openapi({ example: 10 }),
+    taxableAmount: money("1.918"),
+    amount: money("0.192"),
+  })
+  .openapi("SaleTaxBreakdown");
+
+const SaleTotalsSchema = z
+  .object({
+    subtotal: money("2.500", "Sum of the lines' gross amounts, as priced (VAT-inclusive when prices include tax)."),
+    lineDiscounts: money("0.250"),
+    cartDiscount: money("0.100"),
+    discountTotal: money("0.350", "lineDiscounts + cartDiscount. Printed as \"Discount\"."),
+    loyaltyValue: money("0.050", "The points' value taken off. Printed on its own \"Loyalty points\" line, never mixed with the discount."),
+    taxableAmount: money("1.918", "Sum of the lines' values before VAT."),
+    taxTotal: money("0.192", "Sum of the lines' VAT."),
+    taxBreakdown: z.array(SaleTaxBreakdownSchema).openapi({ description: "VAT per rate (per component in India), for the receipt and the VAT summary." }),
+    total: money("2.110", "Sum of the lines' totals: the invoice total, VAT included."),
+    roundingAdjustment: money("0.000", "Cash rounding (signed). Non-zero only when cash is tendered and cash rounding is on; never part of the invoice total or VAT."),
+    amountDue: money("2.110", "total + roundingAdjustment: what the payments add up to."),
+  })
+  .openapi("SaleTotals");
+
+const SalePaymentSchema = z
+  .object({
+    method: z.enum(SALE_PAYMENT_METHODS).openapi({ example: "cash" }),
+    amount: money("2.110"),
+    tendered: money("5.000", "Cash handed over; null for other methods.").nullable(),
+    change: money("2.890", "tendered − amount for cash; null for other methods.").nullable(),
+    reference: z.string().nullable().openapi({ example: null as unknown as string }),
+  })
+  .openapi("SalePayment");
+
+export const SaleLoyaltySchema = z
+  .object({
+    redeemed: z.number().int().openapi({ description: "Points used.", example: 1000 }),
+    redeemedValue: money("100.000", "Their value taken off the bill."),
+    earned: z.number().int().openapi({ description: "Points earned on what was paid.", example: 19 }),
+    balance: z.number().int().openapi({ description: "The customer's balance right after this sale. Reprints show this, never today's balance.", example: 219 }),
+  })
+  .openapi("SaleLoyalty", { description: "Saved on the sale; never recalculated." });
+
+const SaleCustomerSnapshotSchema = z
+  .object({
+    id: objectId("665f1c2e8a4b3c0012ab4300"),
+    name: z.string().openapi({ example: "Gulf Trading W.L.L." }),
+    phone: z.string().nullable().openapi({ example: "+973 3600 1234" }),
+    taxRegistrationNumber: z.string().nullable().openapi({ example: "220000555500003" }),
+    stateCode: z.string().nullable().openapi({ description: "India: the customer's GST state.", example: null as unknown as string }),
+    address: z.record(z.unknown()).nullable().openapi({ description: "As stored on the customer; printed on a full tax invoice." }),
+  })
+  .openapi("SaleCustomer", { description: "The customer as they were at the sale (a later edit does not change a reprint)." });
+
+const SaleSellerSchema = z
+  .object({
+    legalName: z.string().openapi({ example: "Al Noor Trading W.L.L." }),
+    legalNameAr: z.string().nullable().openapi({ example: "شركة النور للتجارة" }),
+    taxRegistrationNumber: z.string().nullable().openapi({ description: "The store's effective TRN/GSTIN; null on a plain receipt.", example: "220000123400002" }),
+    address: z.record(z.unknown()).openapi({ description: "The store's address." }),
+    phone: z.string().nullable().openapi({ example: "+973 1700 0000" }),
+    email: z.string().nullable().openapi({ example: null as unknown as string }),
+    headerText: z.string().nullable().openapi({ example: "Welcome to Al Noor" }),
+    footerText: z.string().nullable().openapi({ example: "Exchange within 7 days with receipt" }),
+  })
+  .openapi("SaleSeller", { description: "The store's receipt identity at the moment of sale." });
+
+const NegativeStockSchema = z
+  .object({
+    variantId: objectId("665f1c2e8a4b3c0012ab2100"),
+    name: z.string().openapi({ example: "Arabic Coffee 250g" }),
+    stockAfter: z.number().openapi({ example: -1 }),
+  })
+  .openapi("SaleNegativeStock");
+
+const saleCore = {
+  _id: objectId("665f1c2e8a4b3c0012ab5100"),
+  id: objectId("665f1c2e8a4b3c0012ab5100"),
+  number: z.string().openapi({ description: "Per store and fiscal year: {invoicePrefix}-{YY}-000123.", example: "SEEF-26-000123" }),
+  invoiceType: z.enum(["full", "simplified", "plain"]).openapi({
+    description: "full: the customer has a TRN/GSTIN (prints the buyer); simplified: no buyer TRN; plain: the store has no TRN (no tax lines).",
+    example: "simplified",
+  }),
+  status: z.enum(["completed", "partially_returned", "returned", "voided"]).openapi({ description: "completed until a return or void (4d).", example: "completed" }),
+  storeId: objectId("665f1c2e8a4b3c0012ab3400"),
+  store: PersonRefSchema.openapi({ description: "The store: id and its current name.", example: { id: "665f1c2e8a4b3c0012ab3400", name: "Seef Mall" } }),
+  register: PersonRefSchema.openapi({ description: "The register (from the shift).", example: { id: "665f1c2e8a4b3c0012ab4200", name: "Counter 2" } }),
+  shiftId: objectId("665f1c2e8a4b3c0012ab4500"),
+  cashier: PersonRefSchema.openapi({ description: "Who rang it up (the shift's cashier)." }),
+  customer: SaleCustomerSnapshotSchema.nullable(),
+  date: z.string().openapi({ description: "The store's local date of the sale (YYYY-MM-DD).", example: "2026-12-07" }),
+  fiscalYear: z.number().int().openapi({ description: "Start year of the fiscal year the number belongs to.", example: 2026 }),
+  currency: z.object({ code: z.string().openapi({ example: "BHD" }), decimals: z.number().int().openapi({ example: 3 }) }),
+  pricesIncludeTax: z.boolean().openapi({ description: "How the prices on the lines were entered, at the moment of sale.", example: true }),
+  totals: SaleTotalsSchema,
+  payments: z.array(SalePaymentSchema),
+  changeDue: money("2.890", "Cash change to hand back (the cash payment's change)."),
+  loyalty: SaleLoyaltySchema.nullable().openapi({ description: "null when no customer is attached or the programme is off." }),
+  soldAt: isoDate("2026-12-07T10:30:00.000Z").nullable().openapi({ description: "The till's clock, as sent." }),
+  createdAt: isoDate("2026-12-07T10:30:01.000Z"),
+};
+
+export const SaleSummarySchema = z
+  .object({
+    ...saleCore,
+    lineCount: z.number().int().openapi({ example: 3 }),
+  })
+  .openapi("SaleSummary", { description: "A sale as listed. GET of one sale returns the full receipt." });
+
+export const SaleSchema = z
+  .object({
+    ...saleCore,
+    seller: SaleSellerSchema,
+    lines: z.array(SaleLineSchema),
+    negativeStock: z.array(NegativeStockSchema).openapi({
+      description: "Tracked items this sale took below zero at the store: the till may warn, the manager recounts. Empty normally.",
+    }),
+    zatcaQr: z.string().nullable().openapi({
+      description: "Saudi stores with a VAT number: the ZATCA Phase 1 QR payload (base64 TLV: seller name, VAT number, time, total, VAT). Print it as the receipt's only QR code. null elsewhere.",
+      example: null as unknown as string,
+    }),
+    notes: z.string().nullable().openapi({ example: null as unknown as string }),
+  })
+  .openapi("Sale", { description: "A completed sale: everything a receipt or tax invoice prints. Final: never edited (returns and voids are their own documents, 4d)." });
+
+export const SaleDataSchema = z.object({ sale: SaleSchema }).openapi("SaleData");
+
+export const SaleListDataSchema = z
+  .object({
+    sales: z.array(SaleSummarySchema).openapi({ description: "Newest first." }),
+    pagination: PaginationSchema,
+  })
+  .openapi("SaleListData");

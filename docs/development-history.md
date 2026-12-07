@@ -2868,3 +2868,63 @@ Run `npm run migrate` (`sync:indexes` now includes `LoyaltyLedgerEntry`). No bac
 Testing: `loyaltyRules.test.ts` (8, the handoff's cases incl. the 709 example and expiry fixed at
 earn time) and `loyalty.test.ts` (15: settings, adjust, account, balances, permissions, isolation).
 Two organization tests that compare `settings` exactly now include the loyalty defaults. 1678 tests pass.
+
+## 🧾 Sales — Phase 4c contract (checkout) (2026-12-07)
+
+The checkout contract for frontend sign-off. The routes are documented in Swagger and answer 404
+until the implementation ships.
+
+### Decisions used
+
+- From 18 Nov: fully paid (split tender), per-store yearly numbering, shift required,
+  `full | simplified | plain` invoice, India intra-state only, VAT per line, cart discount pro rata
+  before VAT, cash rounding on the cash tender only, one org-wide price plus a gated override,
+  ZATCA Phase 1 QR in 4c.
+- From 7 Dec (user): **stock never blocks a sale** (it may go below zero; the response flags it
+  for a recount) and **the server's price wins** (`PRICE_CHANGED` with the current price, unless
+  the cashier holds `sale:price_override`).
+- Loyalty in v1 (1 Dec): `loyalty: { redeemPoints }`, value off before VAT, earn on what is paid,
+  snapshot saved on the sale.
+
+### Endpoints
+
+- `POST /stores/{storeId}/sales` (Idempotency-Key): the caller's own open shift in this store;
+  the register comes from the shift (optional `registerId` check). Lines: `variantId`,
+  `quantity`, `unitPrice` (what the till showed), `priceOverride`, `discount` (amount), `note`.
+  Cart `discount`, `loyalty`, `payments` (`method`, `amount`, cash `tendered`, `reference`),
+  `customerId`, `soldAt` (informational), `notes`. The response is the full receipt.
+- `GET /stores/{storeId}/sales`, `GET /stores/{storeId}/sales/{saleId}`, `GET /sales` (across
+  stores). Filters: status, invoiceType, shiftId, registerId, cashierId, customerId, variantId,
+  paymentMethod, q (number, customer name or phone), from/to (store's local day).
+- New permissions: `sale:read` (store_manager, accountant, org_admin), `sale:discount` and
+  `sale:price_override` (store_manager, org_admin). Run `npm run migrate` on deploy.
+
+### Defaults I chose (to confirm with the frontend)
+
+1. **Store-scoped route** (`/stores/{storeId}/sales`, like shifts and stock), not `/sales`.
+2. **Cashiers get no discount permission by default.** Store managers and org admins do; an org
+   admin can add `sale:discount` to a custom cashier role. Until manager approval (PIN) exists, a
+   cashier's discount needs a manager signed in.
+3. **Only the shift's own cashier sells on it**; a manager cannot ring up on someone else's shift.
+4. **Points are earned on `total`** (after discounts and points, before cash rounding).
+5. **The same variant may appear on several lines** (different prices or discounts).
+6. **One cash payment per sale**; several card or wallet payments are allowed. Only cash can be
+   over-tendered.
+7. `soldAt` is stored but the sale's date, number and fiscal year use the server's time.
+8. Without `sale:read`, the lists and a single sale show only sales on the caller's own shifts.
+
+### For the 4c implementation
+
+- Sale model (lines, totals, payments, seller and customer snapshots, loyalty snapshot,
+  `negativeStock`, `zatcaQr`, `date`, `fiscalYear`), indexes for the list filters.
+- One transaction: claim variants (`claimVariants`), number (`nextDocumentNumber` with
+  `fiscalYearOf`, `formatSaleNumber`), stock movements of type sale (no negative-stock refusal for
+  sales, whatever `settings.inventory.allowNegativeStock` says; update its description), shift
+  `$inc`, customer `saleCount`, loyalty rows with `sourceKey` (`sale:<id>:redeem`, then `:earn`).
+- Money: `pricesIncludeTax` back-out vs add-on, components (CGST/SGST) split with the remainder on
+  the last, largest-remainder pro rata for cart discount and points, cash rounding on the cash part.
+- `maxDiscountPercent` per line and per cart; methods limited to `settings.sales.paymentMethods`.
+- ZATCA Phase 1 TLV for SA stores with a TRN.
+
+Testing (1693 pass): `saleValidator.test.ts` (11) and `phase4cContract.test.ts` (4: Swagger paths and
+schemas, 404 routes, the new permissions and their seeding); `stockContract.test.ts` expects the accountant's new `sale:read` from the role sync.

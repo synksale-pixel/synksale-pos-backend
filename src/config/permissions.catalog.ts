@@ -8,6 +8,9 @@
 export type PermissionKey =
   // Sales
   | "sale:create"
+  | "sale:read"
+  | "sale:discount"
+  | "sale:price_override"
   | "sale:void"
   | "sale:refund"
   // Shifts and the cash drawer
@@ -68,6 +71,28 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
   {
     key: "sale:create",
     label: "Create Sales",
+    category: "Sales",
+    minScope: "store",
+  },
+  {
+    // Every sale of the store (Transaction History, reprints). Without it a cashier sees only the
+    // sales on their own shifts (Phase 4c).
+    key: "sale:read",
+    label: "View All Sales",
+    category: "Sales",
+    minScope: "store",
+  },
+  {
+    // Line and cart discounts at the till, up to settings.sales.maxDiscountPercent (Phase 4c).
+    key: "sale:discount",
+    label: "Give Discounts",
+    category: "Sales",
+    minScope: "store",
+  },
+  {
+    // Changing an item's price at the till, and discounts above maxDiscountPercent (Phase 4c).
+    key: "sale:price_override",
+    label: "Override Prices and the Discount Limit",
     category: "Sales",
     minScope: "store",
   },
