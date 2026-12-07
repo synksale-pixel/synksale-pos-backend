@@ -20,6 +20,7 @@ import "./bill.openapi";
 import "./vendorReturn.openapi";
 import "./register.openapi";
 import "./customer.openapi";
+import "./loyalty.openapi";
 import "./till.openapi";
 import "./shift.openapi";
 import "./platformAuth.openapi";

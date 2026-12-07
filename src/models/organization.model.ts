@@ -60,6 +60,22 @@ export interface IOrganization {
       /** Discount cap (percent) for sale:discount; null = no cap. */
       maxDiscountPercent?: number | null;
     };
+    /**
+     * Loyalty points programme, shared by every store. Fields absent until first saved: read
+     * through loyaltySettings() (organization.service), which fills in the defaults.
+     */
+    loyalty?: {
+      enabled?: boolean;
+      earnPoints?: number;
+      /** Money paid per earnPoints, in minor units. */
+      earnPerMinor?: number;
+      /** Money one point takes off a bill, in minor units. */
+      pointValueMinor?: number;
+      minRedeemPoints?: number;
+      maxRedeemPercent?: number;
+      /** Months until earned points expire; 0 = never. */
+      expiryMonths?: number;
+    };
   };
   createdAt?: Date;
   updatedAt?: Date;
@@ -209,6 +225,16 @@ const organizationSchema = new Schema<IOrganization, OrganizationModel>(
         },
         cashRounding: { type: String, default: null },
         maxDiscountPercent: { type: Number, min: 0, max: 100, default: null },
+      },
+      // No schema defaults: absent fields mean "the default" (see loyaltySettings()).
+      loyalty: {
+        enabled: { type: Boolean },
+        earnPoints: { type: Number, min: 0 },
+        earnPerMinor: { type: Number, min: 1 },
+        pointValueMinor: { type: Number, min: 1 },
+        minRedeemPoints: { type: Number, min: 0 },
+        maxRedeemPercent: { type: Number, min: 0, max: 100 },
+        expiryMonths: { type: Number, min: 0 },
       },
     },
   },

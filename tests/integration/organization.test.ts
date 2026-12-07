@@ -14,6 +14,17 @@ import { TaxRate } from "../../src/models/taxRate.model";
 import { seedDefaultRolesForOrganization } from "../../src/services/roleSeed.service";
 import { generateAccessToken } from "../../src/services/auth.service";
 
+/** settings.loyalty as returned before any loyalty setting is saved (BHD). */
+const DEFAULT_LOYALTY = {
+  enabled: false,
+  earnPoints: 1,
+  earnPer: "100.000",
+  pointValue: "0.100",
+  minRedeemPoints: 100,
+  maxRedeemPercent: 50,
+  expiryMonths: 12,
+};
+
 const BASE = "/api/v1/organization";
 
 async function createOrg(slug: string, currency = "BHD") {
@@ -88,6 +99,7 @@ describe("Organization profile and settings", () => {
         fiscalYearStartMonth: 1,
         inventory: { allowNegativeStock: false },
         sales: { pricesIncludeTax: true, paymentMethods: ["cash", "card", "wallet", "bank_transfer"], cashRounding: null, maxDiscountPercent: null },
+        loyalty: DEFAULT_LOYALTY,
       });
       expect(organization.currency).toEqual({ code: "BHD", name: "Bahraini Dinar", decimals: 3 });
       expect(organization.country).toEqual({ code: "BH", name: "Bahrain" });
@@ -157,6 +169,7 @@ describe("Organization profile and settings", () => {
         fiscalYearStartMonth: 1,
         inventory: { allowNegativeStock: true },
         sales: { pricesIncludeTax: true, paymentMethods: ["cash", "card", "wallet", "bank_transfer"], cashRounding: null, maxDiscountPercent: null },
+        loyalty: DEFAULT_LOYALTY,
       });
     });
 

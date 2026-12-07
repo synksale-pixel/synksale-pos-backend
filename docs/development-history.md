@@ -2819,3 +2819,52 @@ unlock.
 - The note's other ask (login's `organization` includes `slug`) was already true.
 
 Testing: 4 tests in `tenantSelfService.test.ts`. 1655 tests pass.
+
+## ⭐ Loyalty points — settings, accounts and adjustments (2026-12-07)
+
+The parts of the frontend's Loyalty API Handoff that can ship before checkout. Earning and using
+points arrive with 4c (`POST /sales`, `loyalty: { redeemPoints }`) and taking them back with 4d
+(returns). No temporary `/loyalty/sale` or `/loyalty/return` endpoints (decided 3 Dec).
+
+### Endpoints
+
+- `settings.loyalty` on `GET`/`PATCH /organization` (the handoff says `/organization/settings`;
+  the existing route is `/organization`, so the field sits next to `settings.sales`). Partial
+  update, `organization:configure` at organization level. Fields: `enabled` (default false),
+  `earnPoints` (1) per `earnPer` ("100"), `pointValue` ("0.10"), `minRedeemPoints` (100),
+  `maxRedeemPercent` (50, whole), `expiryMonths` (12, 0 = never). Money in minor units of the
+  currency; absent fields read as the defaults (`loyaltySettings()`), so no backfill. A currency
+  change puts `earnPer`/`pointValue` back to the default (old minor units mean nothing in the new
+  currency); it is only possible before products exist anyway.
+- `GET /customers/:id/loyalty` (`customer:read`): balance, `expiringSoon` (30 days), `expired`,
+  history newest first, paginated.
+- `GET /customers/loyalty-balances?ids=` (`customer:read`): up to 100 ids → `{ balances }`, 0 for
+  none (also for ids that are not the caller's customers).
+- `POST /customers/:id/loyalty/adjust` (`customer:manage`): whole non-zero points (±1,000,000),
+  reason required; actor from the token. `LOYALTY_POINTS_REQUIRED`, `LOYALTY_REASON_REQUIRED`.
+
+### How it is built
+
+1. **`LoyaltyLedgerEntry`** (organization scoped, append-only): type earn | redeem | reverse_earn
+   | restore_redeem | adjust, signed points, `at`, `expiresAt`, sale/return/store ids, reason,
+   actor. Index (organizationId, customerId, at).
+2. **Retries cannot double-count:** instead of the handoff's partial unique indexes on
+   (saleId, type) / (returnId, type), which would also have to tell sale rows from return rows
+   (return rows carry the saleId too, and a sale can have several returns), one `sourceKey` string
+   ("sale:<id>:earn", "return:<id>:reverse_earn") is unique when set. 4c/4d set it.
+3. **Expiry fixed when points are added** (earn, positive adjust), from `expiryMonths` at that
+   moment, as the handoff recommends. A positive adjustment expires like earned points.
+4. **`loyaltyRules.ts`** ports the frontend rules: `computeBalance` (oldest first, debt paid
+   first by new points, lots expire on their own date), `pointsEarned` (floor of paid × earnPoints
+   ÷ earnPer), `maxRedeemablePoints`, `pointsValueMinor`. The last three are for 4c.
+5. No cached balance on the customer: the ledger is read per request (the balances endpoint reads
+   only four fields for at most 100 customers). Add a cache if a customer's rows grow large.
+6. Adjustments are allowed while the programme is off, so balances can be set up first.
+
+### Deploy note
+
+Run `npm run migrate` (`sync:indexes` now includes `LoyaltyLedgerEntry`). No backfill.
+
+Testing: `loyaltyRules.test.ts` (8, the handoff's cases incl. the 709 example and expiry fixed at
+earn time) and `loyalty.test.ts` (15: settings, adjust, account, balances, permissions, isolation).
+Two organization tests that compare `settings` exactly now include the loyalty defaults. 1678 tests pass.

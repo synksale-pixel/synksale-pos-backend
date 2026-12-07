@@ -7,6 +7,7 @@ import "../config/openapi.registry"; // must load first: enables .openapi() on Z
 import { z } from "zod";
 import { CURRENCY_CODES, SALE_PAYMENT_METHODS } from "../config/currencies.config";
 import { timezoneField } from "./store.validator";
+import { moneyField } from "./product.validator";
 
 export const currencyField = z
   .string()
@@ -25,6 +26,40 @@ export const taxRegistrationNumberField = z
       message: "Tax registration number must be 5-20 letters or digits.",
     })
   );
+
+const wholeNumber = (field: string, min: number, max: number, description: string, example: number) =>
+  z
+    .number()
+    .int({ message: `${field} must be a whole number.` })
+    .min(min, { message: `${field} must be ${min}-${max}.` })
+    .max(max, { message: `${field} must be ${min}-${max}.` })
+    .optional()
+    .openapi({ description, example });
+
+const positiveMoney = (field: string, description: string, example: string) =>
+  moneyField(description, example)
+    .refine((value) => Number(value) > 0, { message: `${field} must be greater than zero.` })
+    .optional();
+
+/**
+ * `settings.loyalty`: the loyalty points programme (one per organization, every store). A partial
+ * update: send only what changes. Money fields are decimal strings in the organization's currency.
+ */
+export const loyaltySettingsSchema = z
+  .object({
+    enabled: z.boolean().optional().openapi({
+      description: "Turns the programme on. Off (the default): nothing is earned or used, and the till hides the points panel.",
+      example: true,
+    }),
+    earnPoints: wholeNumber("earnPoints", 0, 10_000, "Points earned per `earnPer` paid. Default 1.", 1),
+    earnPer: positiveMoney("earnPer", "Money paid for `earnPoints` points, on the amount actually paid (after discounts and points used), rounded down. Default 100.", "100.000"),
+    pointValue: positiveMoney("pointValue", "Money one point takes off a bill. Default 0.10.", "0.100"),
+    minRedeemPoints: wholeNumber("minRedeemPoints", 0, 1_000_000_000, "Balance a customer needs before using any points. Default 100.", 100),
+    maxRedeemPercent: wholeNumber("maxRedeemPercent", 0, 100, "Most of a bill (percent) points can pay. Default 50.", 50),
+    expiryMonths: wholeNumber("expiryMonths", 0, 120, "Months until earned points expire; 0 = never. Default 12. A change applies to points earned from then on.", 12),
+  })
+  .strict({ message: "Unknown loyalty field. Only enabled, earnPoints, earnPer, pointValue, minRedeemPoints, maxRedeemPercent and expiryMonths can be updated." })
+  .openapi("LoyaltySettingsInput");
 
 export const updateOrganizationSchema = z
   .object({
@@ -123,8 +158,9 @@ export const updateOrganizationSchema = z
           })
           .strict()
           .optional(),
+        loyalty: loyaltySettingsSchema.optional(),
       })
-      .strict({ message: "Unknown settings field. Only currency, timezone, fiscalYearStartMonth, inventory and sales can be updated." })
+      .strict({ message: "Unknown settings field. Only currency, timezone, fiscalYearStartMonth, inventory, sales and loyalty can be updated." })
       .optional(),
   })
   .strict({ message: "Unknown field. Only legalName, legalNameAr, taxRegistrationNumber and settings can be updated." })
