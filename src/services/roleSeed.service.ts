@@ -37,6 +37,11 @@ const DEFAULT_ROLE_TEMPLATES: DefaultRoleTemplate[] = [
     scope: "store",
     permissions: [
       "sale:create",
+      // Checkout (Phase 4c): every sale of the store, discounts, and price changes / discounts
+      // above the organization's limit.
+      "sale:read",
+      "sale:discount",
+      "sale:price_override",
       "sale:void",
       "sale:refund",
       // Shifts (Phase 4b): sees every shift's cash, force-closes a shift left open and records
@@ -81,6 +86,8 @@ const DEFAULT_ROLE_TEMPLATES: DefaultRoleTemplate[] = [
     permissions: [
       "report:view_org",
       "report:view_store",
+      // Sales across the organization (Phase 4c), for reconciliation and the VAT summary.
+      "sale:read",
       "sale:refund",
       // Cash sessions: expected, counted and variance per shift (Phase 4b).
       "shift:read",
