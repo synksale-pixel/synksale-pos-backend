@@ -1,6 +1,6 @@
 /**
- * Purpose: Swagger for Phase 4c sales (checkout), contract preview for frontend sign-off. The
- * routes answer 404 until the 4c implementation ships.
+ * Purpose: Swagger for Phase 4c sales (checkout). Checkout and a single sale are implemented
+ * (4c-1); the two lists are still a contract preview and answer 404 until 4c-2.
  */
 import { registry, z } from "../config/openapi.registry";
 import { createSaleSchema, listOrganizationSalesQuerySchema, listSalesQuerySchema } from "../validators/sale.validator";
@@ -14,7 +14,7 @@ const tags = ["Sales"];
 const base = `${API}/stores/{storeId}/sales`;
 
 export const SALE_PREVIEW =
-  "**Contract preview (Phase 4c):** documented for frontend sign-off; the route answers 404 until the checkout implementation ships.";
+  "**Contract preview (Phase 4c-2):** signed off by the frontend; the route answers 404 until the sale lists ship.";
 
 const storeIdParam = z.object({
   storeId: z.string().openapi({ description: "Store ID (24-char hex ObjectId).", example: "665f1c2e8a4b3c0012ab3400" }),
@@ -47,7 +47,7 @@ const INVOICE = [
 ].join("\n");
 
 const EFFECTS = [
-  "**In the same transaction:** the sale and its number; stock goes down at the store for tracked items (never refused: it may go below zero, see `negativeStock`); the shift's figures go up (`transactionCount`, `totalSales`, `salesByMethod`, and its expected cash by the cash kept); the customer's `saleCount`; the loyalty rows (redeem, then earn). A retry with the same `Idempotency-Key` replays the saved sale.",
+  "**In the same transaction:** the sale and its number; stock goes down at the store for tracked items (never refused: it may go below zero, see `negativeStock`); the shift's figures go up (`transactionCount`; `totalSales` by the invoice `total`; `salesByMethod` by each payment, so cash rounding shows there; expected cash by the cash kept); the customer's `saleCount`; the loyalty rows (redeem, then earn). A retry with the same `Idempotency-Key` replays the saved sale.",
 ].join("\n");
 
 const WHO_SELL = [
@@ -64,7 +64,7 @@ registry.registerPath({
   path: base,
   tags,
   summary: "Ring up a sale (checkout)",
-  description: [SALE_PREVIEW, "", WHO_SELL, "", HOW_FIGURES, "", INVOICE, "", EFFECTS, "", IDEMPOTENCY, "", MONEY].join("\n"),
+  description: [WHO_SELL, "", HOW_FIGURES, "", INVOICE, "", EFFECTS, "", IDEMPOTENCY, "", MONEY].join("\n"),
   security,
   request: {
     params: storeIdParam,
@@ -186,8 +186,6 @@ registry.registerPath({
   tags,
   summary: "Get a sale (reprint)",
   description: [
-    SALE_PREVIEW,
-    "",
     "**Who:** `sale:read` at the store, or the cashier whose shift it was.",
     "",
     "The saved receipt exactly as it was: prices, VAT, the customer and store details, and the loyalty snapshot (the balance right after the sale). Nothing is recalculated.",

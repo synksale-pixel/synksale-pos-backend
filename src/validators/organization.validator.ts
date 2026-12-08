@@ -108,7 +108,7 @@ export const updateOrganizationSchema = z
         inventory: z
           .object({
             allowNegativeStock: z.boolean().optional().openapi({
-              description: "Allow sales and adjustments to take stock below zero. Default false.",
+              description: "Allow stock adjustments to take stock below zero. Default false. Sales (Phase 4c) never check it: a sale may always take stock below zero and flags the item for a recount.",
               example: false,
             }),
           })

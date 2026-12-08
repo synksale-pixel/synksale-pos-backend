@@ -1,6 +1,7 @@
 /**
- * Purpose: Phase 4c contract: the sale routes are documented in Swagger and answer 404 until the
- * implementation ships; the new sale permissions exist and are seeded to the right roles.
+ * Purpose: Phase 4c contract: the sale routes are documented in Swagger; checkout and a single sale
+ * are implemented (4c-1, see sales.test.ts) while the lists answer 404 until 4c-2; the new sale
+ * permissions exist and are seeded to the right roles.
  */
 
 import mongoose from "mongoose";
@@ -27,7 +28,9 @@ describe("OpenAPI document", () => {
 
     const create = res.body.paths[paths.find((x) => x.endsWith("/stores/{storeId}/sales"))!].post;
     expect(create.parameters.map((p: { name: string }) => p.name.toLowerCase())).toContain("idempotency-key");
-    expect(create.description).toContain("Contract preview (Phase 4c)");
+    expect(create.description).not.toContain("Contract preview");
+    const list = res.body.paths[paths.find((x) => x.endsWith("/v1/sales"))!].get;
+    expect(list.description).toContain("Contract preview (Phase 4c-2)");
 
     const schemas = res.body.components.schemas;
     expect(Object.keys(schemas)).toEqual(
@@ -60,7 +63,7 @@ describe("OpenAPI document", () => {
 });
 
 describe("routes", () => {
-  it("answer 404 until the 4c implementation", async () => {
+  it("lists answer 404 until 4c-2", async () => {
     // Unauthenticated: /sales has no router yet, so it is a 404, not a 401.
     expect((await request.get("/api/v1/sales")).status).toBe(404);
   });
