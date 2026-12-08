@@ -50,6 +50,7 @@ import { Register } from "../src/models/register.model";
 import { Shift } from "../src/models/shift.model";
 import { CashMovement } from "../src/models/cashMovement.model";
 import { LoyaltyLedgerEntry } from "../src/models/loyaltyLedgerEntry.model";
+import { Sale } from "../src/models/sale.model";
 
 const MODELS: mongoose.Model<any>[] = [ // eslint-disable-line @typescript-eslint/no-explicit-any
   Organization,
@@ -79,6 +80,7 @@ const MODELS: mongoose.Model<any>[] = [ // eslint-disable-line @typescript-eslin
   Shift,
   CashMovement,
   LoyaltyLedgerEntry,
+  Sale,
 ];
 
 async function run() {

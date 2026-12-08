@@ -2928,3 +2928,45 @@ until the implementation ships.
 
 Testing (1693 pass): `saleValidator.test.ts` (11) and `phase4cContract.test.ts` (4: Swagger paths and
 schemas, 404 routes, the new permissions and their seeding); `stockContract.test.ts` expects the accountant's new `sale:read` from the role sync.
+
+## 🧾 Sales — Phase 4c-1 checkout (2026-12-08)
+
+The frontend accepted the 4c contract and all 8 defaults (store-scoped route, no cashier discounts
+by default, only the shift's own cashier sells, points earned on `total`, one cash payment,
+`soldAt` informational, own-shift reads without `sale:read`, the same variant on several lines).
+
+### Implemented
+
+- `POST /stores/{storeId}/sales` (Idempotency-Key) and `GET /stores/{storeId}/sales/{saleId}`.
+  The two lists (`GET /stores/{storeId}/sales`, `GET /sales`) stay contract previews until 4c-2.
+- `Sale` model (`sale.model.ts`): minor units and milli quantities, seller / customer / tax rate /
+  loyalty snapshots, `negativeStock`, `zatcaQr`. Never edited or deleted. Indexes for the 4c-2
+  list filters. Run `npm run migrate` (`sync:indexes` now includes `Sale`).
+- `saleMath.ts` (pure): largest-remainder pro rata for the cart discount and the points' value,
+  VAT per line (backed out or added on top, half up), components split by rate with the remainder
+  on the last, breakdown per rate (per component when a rate has several), cash rounding of the
+  cash part only, ZATCA Phase 1 TLV.
+- `sale.service.ts`, in the Idempotency-Key transaction: shift checks (own, open, not on break,
+  register), payment methods, `PRICE_CHANGED` listing every changed line, price override and
+  discount permissions and `maxDiscountPercent`, customer and invoice type (India out-of-state
+  GSTIN refused), loyalty (needs customer, programme on, minimum, cap), payments must equal
+  `amountDue`. Writes: the number (`sale_invoice` counter per store and fiscal year), variant
+  claims, stock movements of the new type `sale` (never refused), the shift `$inc` (conditional on
+  `status: open`), customer `saleCount`, loyalty rows `sale:<id>:redeem` then `sale:<id>:earn`.
+- New stock movement type and source `sale`. `allowNegativeStock` descriptions now say sales
+  ignore it.
+
+### Choices made during the build
+
+- The shift's `totalSales` goes up by the invoice `total`; `salesByMethod` and the expected cash
+  by what each payment kept, so cash rounding shows in the drawer, not in sales.
+- Concurrency: every sale writes its shift, and a sale to a customer writes the customer
+  (`saleCount`) before reading the points ledger, so two sales spending the same points conflict
+  and the retry sees the first one's redemption.
+- A sale whose total is 0 cannot be completed (a payment must be greater than zero).
+- ZATCA QR: Saudi stores with an effective TRN; seller name is the effective legal name.
+
+Testing (1725 pass): `saleMath.test.ts` (10) and `sales.test.ts` (22: receipt figures, number,
+stock, shift totals, replay, parallel sales, price changes and override, discounts and the limit,
+negative stock, payments and cash rounding, shift and store rules, invoice types, loyalty,
+reading one sale). `phase4cContract.test.ts` now expects only the lists to be previews.

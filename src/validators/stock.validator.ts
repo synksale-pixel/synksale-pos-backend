@@ -53,10 +53,10 @@ export const REASON_RULES: Record<AdjustmentReason, { direction: "remove" | "add
 
 /**
  * Movement types (`opening` comes from product opening stock and from `opening_balance`
- * adjustments; `purchase` from goods receipts, Phase 3c). Later phases will add
- * `purchase_return`, `sale` and `sale_return`; clients must tolerate types they do not know.
+ * adjustments; `purchase` from goods receipts, Phase 3c; `sale` from checkout, Phase 4c). Later
+ * phases will add `sale_return`; clients must tolerate types they do not know.
  */
-export const MOVEMENT_TYPES = ["opening", "adjustment", "transfer_out", "transfer_in", "purchase", "vendor_return"] as const;
+export const MOVEMENT_TYPES = ["opening", "adjustment", "transfer_out", "transfer_in", "purchase", "vendor_return", "sale"] as const;
 export type MovementType = (typeof MOVEMENT_TYPES)[number];
 
 const MAX_LINES = 200;

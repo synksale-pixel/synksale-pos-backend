@@ -178,7 +178,7 @@ export const OrganizationSchema = z
       inventory: z
         .object({
           allowNegativeStock: z.boolean().openapi({
-            description: "Whether sales and stock adjustments may take stock below zero. Stock transfers always need enough stock at the source store, whatever this setting says.",
+            description: "Whether stock adjustments may take stock below zero. Sales ignore it (a sale may always go below zero and flags the item for a recount); stock transfers always need enough stock at the source store.",
             example: false,
           }),
         })
@@ -961,7 +961,7 @@ export const StockMovementSchema = z
     product: StockProductRefSchema,
     type: z.string().openapi({
       description:
-        "`opening`, `adjustment`, `transfer_out`, `transfer_in`, `purchase` (a goods receipt, from Phase 3c) or `vendor_return` (goods sent back to the vendor, from Phase 3e). Later phases will add `sale` and `sale_return`: show unknown types as they are rather than failing.",
+        "`opening`, `adjustment`, `transfer_out`, `transfer_in`, `purchase` (a goods receipt, from Phase 3c) `vendor_return` (goods sent back to the vendor, from Phase 3e) or `sale` (checkout, from Phase 4c; may take stock below zero). Later phases will add `sale_return`: show unknown types as they are rather than failing.",
       example: "adjustment",
     }),
     quantityChange: quantity(-2, "Signed: positive adds stock, negative removes it."),
@@ -972,7 +972,7 @@ export const StockMovementSchema = z
       .object({
         type: z.string().openapi({
           description:
-            "`product` (opening stock entered when the product or variant was created), `adjustment`, `transfer`, `goods_receipt` (from Phase 3c) or `vendor_return` (from Phase 3e; `number` is the RTN- number). Later phases will add more: show unknown values as they are.",
+            "`product` (opening stock entered when the product or variant was created), `adjustment`, `transfer`, `goods_receipt` (from Phase 3c) `vendor_return` (from Phase 3e; `number` is the RTN- number) or `sale` (from Phase 4c; `number` is the invoice number). Later phases will add more: show unknown values as they are.",
           example: "adjustment",
         }),
         id: objectId("665f1c2e8a4b3c0012ab3a00", "The id of the source record."),
