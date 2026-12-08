@@ -1,6 +1,7 @@
 /**
  * Purpose: Sale Service (Phase 4c checkout).
- * Rings up a sale on the caller's own open shift and returns the receipt; reads one sale back.
+ * Rings up a sale on the caller's own open shift and returns the receipt; reads one sale back
+ * (4c-1); lists a store's sales and sales across stores (4c-2).
  *
  * The till sends what the cashier did (items, the prices it showed, discounts, points, payments);
  * the server works out every figure (saleMath.ts) and refuses what does not hold:
@@ -33,9 +34,12 @@ import { Sale, ISale, ISaleLine, InvoiceType, SaleDocument } from "../models/sal
 import { ApiError, ApiErrorDetail } from "../utils/ApiError";
 import { formatMoney, multiplyMoney, parseMoney } from "../utils/money";
 import { fromMilli, toMilli } from "../utils/quantity";
-import { getCurrency } from "../config/currencies.config";
+import { getCurrency, SALE_PAYMENT_METHODS } from "../config/currencies.config";
 import { unitAllowsDecimal } from "../config/units.config";
 import { logger } from "../config/logger.config";
+import { buildPaginationMeta, resolvePaging } from "../utils/pagination";
+import { runOrganizationWide } from "../utils/requestContext";
+import { storesWithPermission } from "./permission.service";
 import { loyaltySettings, salesSettings } from "./organization.service";
 import { claimVariants } from "./catalogClaims.service";
 import { applyMovement, readLevel } from "./stockLedger.service";
@@ -43,6 +47,7 @@ import { fiscalYearOf, formatSaleNumber, nextDocumentNumber } from "./documentNu
 import { computeBalance, expiryFor, maxRedeemablePoints, pointsEarned, pointsValueMinor } from "./loyaltyRules";
 import { cashRoundingAdjustment, computeSale, SaleTaxInput, zatcaQrPayload } from "./saleMath";
 import { localDate, ShiftActor } from "./shift.service";
+import { INVOICE_TYPES, SALE_STATUSES } from "../validators/sale.validator";
 import type { CreateSaleInput } from "../validators/sale.validator";
 
 type ObjectId = mongoose.Types.ObjectId;
@@ -190,7 +195,7 @@ export function saleView(sale: ISale & { _id: ObjectId }, storeName: string) {
   };
 }
 
-/** A sale as listed (4c-2 lists). */
+/** A sale as listed. */
 export function saleSummaryView(sale: ISale & { _id: ObjectId }, storeName: string) {
   return { ...coreView(sale, storeName), lineCount: sale.lines.length };
 }
@@ -688,4 +693,141 @@ export async function getSale(actor: ShiftActor, storeId: string, saleId: string
   }
   const store = await Store.findOne({ _id: storeId, organizationId: actor.organizationId, isDelete: { $in: [true, false, null] } }).select("name");
   return { sale: saleView(sale.toObject() as ISale & { _id: ObjectId }, store?.name ?? "") };
+}
+
+// ==========================================
+// Lists (4c-2)
+// ==========================================
+
+export interface ListSalesQuery {
+  status?: string;
+  invoiceType?: string;
+  shiftId?: string;
+  registerId?: string;
+  cashierId?: string;
+  customerId?: string;
+  variantId?: string;
+  paymentMethod?: string;
+  q?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  limit?: number;
+}
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Validates the filters into a Mongo filter (without the store / visibility part). */
+function saleFilters(query: ListSalesQuery, seesAll: boolean) {
+  const filter: Record<string, unknown> = {};
+  if (query.status !== undefined) {
+    const statuses = query.status.split(",").map((s) => s.trim()).filter(Boolean);
+    const bad = statuses.find((s) => !(SALE_STATUSES as readonly string[]).includes(s));
+    if (bad || statuses.length === 0) throw invalid("status", `status must be one or more of: ${SALE_STATUSES.join(", ")}.`);
+    filter.status = { $in: statuses };
+  }
+  if (query.invoiceType !== undefined) {
+    if (!(INVOICE_TYPES as readonly string[]).includes(query.invoiceType)) {
+      throw invalid("invoiceType", `invoiceType must be one of: ${INVOICE_TYPES.join(", ")}.`);
+    }
+    filter.invoiceType = query.invoiceType;
+  }
+  const ids = [
+    ["shiftId", "shiftId"],
+    ["registerId", "registerId"],
+    ["cashierId", "cashierId"],
+    ["customerId", "customerId"],
+    ["variantId", "lines.variantId"],
+  ] as const;
+  for (const [field, path] of ids) {
+    const value = query[field];
+    if (value === undefined) continue;
+    if (!mongoose.isValidObjectId(value) || !/^[0-9a-fA-F]{24}$/.test(value)) {
+      throw invalid(field, `${field} must be a 24-character hex id.`);
+    }
+    // Without sale:read the list is already only the caller's own; cashierId is ignored.
+    if (field === "cashierId" && !seesAll) continue;
+    filter[path] = oid(value.toLowerCase());
+  }
+  if (query.paymentMethod !== undefined) {
+    if (!(SALE_PAYMENT_METHODS as readonly string[]).includes(query.paymentMethod)) {
+      throw invalid("paymentMethod", `paymentMethod must be one of: ${SALE_PAYMENT_METHODS.join(", ")}.`);
+    }
+    filter["payments.method"] = query.paymentMethod;
+  }
+  const date: Record<string, string> = {};
+  for (const [field, op] of [["from", "$gte"], ["to", "$lte"]] as const) {
+    const value = query[field];
+    if (value === undefined) continue;
+    if (!DATE_ONLY.test(value)) throw invalid(field, "Use a date in the form YYYY-MM-DD.");
+    date[op] = value;
+  }
+  if (Object.keys(date).length) filter.date = date;
+  // MongoDB rejects a regex containing a NUL byte, so drop any from the term.
+  const term = query.q?.replace(/\0/g, "").trim().slice(0, 100);
+  if (term) {
+    const pattern = { $regex: escapeRegex(term), $options: "i" };
+    filter.$or = [{ number: pattern }, { "customer.name": pattern }, { "customer.phone": pattern }];
+  }
+  return filter;
+}
+
+async function pageOfSales(filter: Record<string, unknown>, query: ListSalesQuery) {
+  const { page, limit, skip } = resolvePaging(query);
+  const [sales, total] = await Promise.all([
+    Sale.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean<(ISale & { _id: ObjectId })[]>(),
+    Sale.countDocuments(filter),
+  ]);
+  const storeIds = [...new Set(sales.map((sale) => String(sale.storeId)))];
+  const stores = storeIds.length
+    ? await Store.find({ _id: { $in: storeIds.map(oid) }, isDelete: { $in: [true, false, null] } })
+        .select("name")
+        .lean<{ _id: ObjectId; name: string }[]>()
+    : [];
+  const names = new Map(stores.map((store) => [String(store._id), store.name]));
+  return {
+    sales: sales.map((sale) => saleSummaryView(sale, names.get(String(sale.storeId)) ?? "")),
+    pagination: buildPaginationMeta(page, limit, total),
+  };
+}
+
+/** A store's sales: all of them with `sale:read`, the caller's own with only `sale:create`. */
+export async function listStoreSales(actor: ShiftActor, storeId: string, query: ListSalesQuery) {
+  const seesAll = await can(actor, storeId, "sale:read");
+  if (!seesAll && !(await can(actor, storeId, "sale:create"))) {
+    throw forbidden(null, "Listing sales needs sale:create or sale:read at this store.");
+  }
+  const filter: Record<string, unknown> = { ...saleFilters(query, seesAll), organizationId: actor.organizationId, storeId: oid(storeId) };
+  if (!seesAll) filter.cashierId = oid(actor.userId);
+  return pageOfSales(filter, query);
+}
+
+/**
+ * Sales across every store the caller can access ("All stores"): everything where they hold
+ * `sale:read`, their own where they hold only `sale:create`. A `storeId` narrows to that store
+ * (the route has already checked access to it).
+ */
+export async function listOrganizationSales(actor: ShiftActor, query: ListSalesQuery & { storeId?: string }) {
+  if (query.storeId) return listStoreSales(actor, query.storeId.toLowerCase(), query);
+
+  const [reads, sells] = await Promise.all([
+    storesWithPermission(actor.user, "sale:read"),
+    storesWithPermission(actor.user, "sale:create"),
+  ]);
+  const own = oid(actor.userId);
+  const visibility: Record<string, unknown>[] = [];
+  if (reads !== "all") {
+    if (reads.size) visibility.push({ storeId: { $in: [...reads].map(oid) } });
+    if (sells === "all") visibility.push({ cashierId: own });
+    else if (sells.size) visibility.push({ storeId: { $in: [...sells].map(oid) }, cashierId: own });
+    if (visibility.length === 0) throw forbidden(null, "Listing sales needs sale:create or sale:read.");
+  }
+  // Filters AND with visibility, so they never widen it; q's own $or goes under $and.
+  const filters = saleFilters(query, true);
+  const filter: Record<string, unknown> = { organizationId: actor.organizationId };
+  const and: Record<string, unknown>[] = [filters];
+  if (visibility.length) and.push({ $or: visibility });
+  filter.$and = and;
+  return runOrganizationWide(() => pageOfSales(filter, query));
 }

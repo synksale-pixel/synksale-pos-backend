@@ -2,19 +2,26 @@
  * Purpose: Sale Routes (Phase 4c checkout), mounted at /stores/:storeId/sales.
  * - POST /: an ACTIVE store (scopeToStore), `sale:create` there, a valid body and an
  *   Idempotency-Key. The shift, discount and price-override rules are in the service.
- * - GET /:saleId: a deactivated store's sales can still be reprinted; `sale:read` or the own
- *   cashier is checked in the service.
- * The lists (GET / and GET /sales across stores) arrive with 4c-2.
+ * - GET / and GET /:saleId: a deactivated store's sales can still be listed and reprinted;
+ *   `sale:read` (everything) or `sale:create` (the caller's own) is decided in the service.
+ * - saleRouter, mounted at /sales: the list across stores (an optional ?storeId= is verified by
+ *   scopeToStore like a path store).
  *
  * Mounted before the store stock router, whose scopeToStore refuses deactivated stores.
  */
 
 import { Router } from "express";
 import { validateRequest } from "../../middleware/validateRequest.middleware";
-import { authenticate, authorize, scopeToStore, scopeToStoreAllowInactive } from "../../middleware/rbac.middleware";
+import {
+  authenticate,
+  authorize,
+  authorizeAnyScope,
+  scopeToStore,
+  scopeToStoreAllowInactive,
+} from "../../middleware/rbac.middleware";
 import { requireIdempotencyKey } from "../../middleware/idempotency.middleware";
 import { createSaleSchema } from "../../validators/sale.validator";
-import { create, getOne } from "../../controllers/sale.controller";
+import { create, getOne, listForOrganization, listForStore } from "../../controllers/sale.controller";
 
 // mergeParams: the :storeId of the mount path is what scopeToStore reads.
 export const storeSaleRouter = Router({ mergeParams: true });
@@ -22,4 +29,11 @@ export const storeSaleRouter = Router({ mergeParams: true });
 storeSaleRouter.use(authenticate);
 
 storeSaleRouter.post("/", scopeToStore, authorize("sale:create"), validateRequest(createSaleSchema), requireIdempotencyKey, create);
+storeSaleRouter.get("/", scopeToStoreAllowInactive, listForStore);
 storeSaleRouter.get("/:saleId", scopeToStoreAllowInactive, getOne);
+
+export const saleRouter = Router();
+
+saleRouter.use(authenticate);
+
+saleRouter.get("/", scopeToStoreAllowInactive, authorizeAnyScope("sale:create", "sale:read"), listForOrganization);
