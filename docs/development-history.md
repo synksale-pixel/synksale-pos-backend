@@ -2970,3 +2970,22 @@ Testing (1725 pass): `saleMath.test.ts` (10) and `sales.test.ts` (22: receipt fi
 stock, shift totals, replay, parallel sales, price changes and override, discounts and the limit,
 negative stock, payments and cash rounding, shift and store rules, invoice types, loyalty,
 reading one sale). `phase4cContract.test.ts` now expects only the lists to be previews.
+
+## 🧾 Sales — Phase 4c-2 sale lists (2026-12-08)
+
+The Transaction History lists from the signed-off 4c contract. No new indexes (added in 4c-1).
+
+- `GET /stores/{storeId}/sales`: `sale:read` sees every sale of the store, `sale:create` only the
+  caller's own (`cashierId` is ignored for them); neither is 403. Deactivated stores can be listed.
+- `GET /sales`: every store the caller can access, as for shifts: all sales where they hold
+  `sale:read`, their own where they hold only `sale:create`. `storeId` narrows to one store (403
+  when the caller cannot access it). Filters are ANDed with the visibility, so they never widen it.
+- Filters: `status` (comma-separated), `invoiceType`, `shiftId`, `registerId`, `cashierId`,
+  `customerId`, `variantId` (any line), `paymentMethod` (any payment), `q` (literal,
+  case-insensitive, in the number, the customer's name or phone as entered; first 100 characters),
+  `from`/`to` (the store's local date). Bad values are 400 `VALIDATION_FAILED` on that field.
+- Rows are `SaleSummary` (no lines, seller or QR; `lineCount`), newest first, paginated.
+
+Testing (1734 pass): `saleLists.test.ts` (9: visibility, summary shape, every filter, search,
+dates, paging, bad filters, across stores). `phase4cContract.test.ts` now expects no preview notes
+and a 401 on `/sales`.

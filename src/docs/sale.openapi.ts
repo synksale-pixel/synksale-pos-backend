@@ -1,6 +1,6 @@
 /**
- * Purpose: Swagger for Phase 4c sales (checkout). Checkout and a single sale are implemented
- * (4c-1); the two lists are still a contract preview and answer 404 until 4c-2.
+ * Purpose: Swagger for Phase 4c sales: checkout and a single sale (4c-1), the store and
+ * organization-wide lists (4c-2).
  */
 import { registry, z } from "../config/openapi.registry";
 import { createSaleSchema, listOrganizationSalesQuerySchema, listSalesQuerySchema } from "../validators/sale.validator";
@@ -12,9 +12,6 @@ import { IDEMPOTENCY, idempotency409, REPLAY_HEADERS } from "./stock.openapi";
 const security = [{ tenantBearerAuth: [] }];
 const tags = ["Sales"];
 const base = `${API}/stores/{storeId}/sales`;
-
-export const SALE_PREVIEW =
-  "**Contract preview (Phase 4c-2):** signed off by the frontend; the route answers 404 until the sale lists ship.";
 
 const storeIdParam = z.object({
   storeId: z.string().openapi({ description: "Store ID (24-char hex ObjectId).", example: "665f1c2e8a4b3c0012ab3400" }),
@@ -162,8 +159,6 @@ registry.registerPath({
   tags,
   summary: "List a store's sales (Transaction History)",
   description: [
-    SALE_PREVIEW,
-    "",
     WHO_READ,
     "",
     "Newest first, paginated. Filters combine (AND). Each row is a summary; open one sale for the full receipt. For every store at once, use `GET /sales`.",
@@ -208,8 +203,6 @@ registry.registerPath({
   tags,
   summary: "List sales across stores",
   description: [
-    SALE_PREVIEW,
-    "",
     WHO_READ,
     "",
     "**Across stores:** every store the caller can access; a `storeId` the caller cannot access is `403`. Visibility is per store, as for shifts: everything where the caller holds `sale:read`, their own shifts' sales where they hold only `sale:create`. `from`/`to` are each store's local days.",
