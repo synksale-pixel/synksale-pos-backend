@@ -13,6 +13,9 @@ import { User } from "../../src/models/user.model";
 import { Role } from "../../src/models/role.model";
 import { Store } from "../../src/models/store.model";
 import { Register } from "../../src/models/register.model";
+import { Sale } from "../../src/models/sale.model";
+import { Customer } from "../../src/models/customer.model";
+import { backfillCustomerTotals } from "../../src/services/customerTotalsMigration.service";
 import { seedDefaultRolesForOrganization } from "../../src/services/roleSeed.service";
 import { seedDefaultTaxRates } from "../../src/services/taxRate.service";
 import { generateAccessToken } from "../../src/services/auth.service";
@@ -249,5 +252,121 @@ describe("GET /sales", () => {
     expect((await listAll(cashier, { storeId: storeB })).status).toBe(403);
     const nobody = await person(orgId, "nobody@alnoor.test", {});
     expect((await listAll(nobody)).status).toBe(403);
+  });
+});
+
+describe("4c-3: summary, amount filters, item search", () => {
+  it("sums the whole filter, not the page", async () => {
+    const res = await listStore(manager, { limit: "1" });
+    expect(res.body.data.sales).toHaveLength(1);
+    expect(res.body.data.summary).toEqual({
+      count: 4,
+      revenue: "12.500",
+      average: "3.125",
+      refunds: "0.000",
+      byMethod: { cash: "3.750", card: "6.000", wallet: "2.750", bank_transfer: "0.000" },
+    });
+  });
+
+  it("follows the filter and the caller's visibility", async () => {
+    expect((await listStore(manager, { paymentMethod: "card" })).body.data.summary).toMatchObject({
+      count: 1,
+      revenue: "6.000",
+      average: "6.000",
+      byMethod: { card: "6.000", cash: "0.000" },
+    });
+    expect((await listStore(cashier)).body.data.summary).toMatchObject({ count: 2, revenue: "8.750" });
+    expect((await listAll(accountant)).body.data.summary).toMatchObject({ count: 5, revenue: "15.250" });
+    expect((await listAll(cashierB)).body.data.summary).toMatchObject({ count: 1, revenue: "2.750" });
+    expect((await listStore(manager, { from: "2999-01-01" })).body.data.summary).toEqual({
+      count: 0,
+      revenue: "0.000",
+      average: "0.000",
+      refunds: "0.000",
+      byMethod: { cash: "0.000", card: "0.000", wallet: "0.000", bank_transfer: "0.000" },
+    });
+  });
+
+  it("filters by amountDue, inclusive", async () => {
+    expect(numbers(await listStore(manager, { minAmount: "2.750" }))).toEqual([made[3], made[1], made[0]].map((m) => m.number));
+    expect(numbers(await listStore(manager, { maxAmount: "2.75" }))).toEqual([made[3], made[2], made[0]].map((m) => m.number));
+    expect(numbers(await listStore(manager, { minAmount: "2", maxAmount: "3" }))).toEqual([made[3], made[0]].map((m) => m.number));
+    expect((await listAll(accountant, { minAmount: "2.750", maxAmount: "2.750" })).body.data.summary.count).toBe(3);
+  });
+
+  it("refuses bad amounts", async () => {
+    for (const [query, field, code] of [
+      [{ minAmount: "abc" }, "minAmount", "INVALID_AMOUNT"],
+      [{ maxAmount: "1.2345" }, "maxAmount", "TOO_MANY_DECIMALS"],
+      [{ minAmount: "5", maxAmount: "1" }, "maxAmount", undefined],
+    ] as const) {
+      const res = await listStore(manager, query);
+      expect(res.status, JSON.stringify(query)).toBe(400);
+      expect(res.body.errors[0].field).toBe(field);
+      if (code) expect(res.body.errors[0].code).toBe(code);
+    }
+  });
+
+  it("lets q match a line's item name or sku", async () => {
+    expect(numbers(await listStore(manager, { q: "gift wrap" }))).toEqual([made[2], made[1]].map((m) => m.number));
+    expect(numbers(await listStore(manager, { q: "cof-ar" }))).toEqual([made[3], made[1], made[0]].map((m) => m.number));
+    expect(numbers(await listAll(cashierB, { q: "coffee" }))).toEqual([made[4].number]);
+  });
+});
+
+describe("4c-3: customer totalSpent and lastSaleAt", () => {
+  const getCustomer = (id: string) => request.get(`/api/v1/customers/${id}`).set(auth(admin.token));
+
+  it("are kept by checkout and shown on the customer, the list and the lookup", async () => {
+    const lastAt = (await Sale.findById(made[3].id))!.createdAt!.toISOString();
+    const res = await getCustomer(customerId);
+    expect(res.body.data.customer).toMatchObject({ saleCount: 2, totalSpent: "8.750", lastSaleAt: lastAt });
+
+    const list = await request.get("/api/v1/customers").set(auth(admin.token));
+    expect(list.body.data.customers[0]).toMatchObject({ totalSpent: "8.750", lastSaleAt: lastAt });
+
+    const phone = (await Customer.findById(customerId))!.phone;
+    const lookup = await request.get("/api/v1/customers/lookup").query({ phone }).set(auth(admin.token));
+    expect(lookup.body.data.match).toMatchObject({ totalSpent: "8.750", lastSaleAt: lastAt });
+  });
+
+  it("start at 0 and null for a new customer", async () => {
+    const created = (await post(admin.token, "/api/v1/customers", { name: "Walk In", phone: "+973 3999 0001" })).customer;
+    expect(created).toMatchObject({ saleCount: 0, totalSpent: "0.000", lastSaleAt: null });
+  });
+
+  it("sort the list by totalSpent or lastSaleAt, either way", async () => {
+    const other = (await post(admin.token, "/api/v1/customers", { name: "Big Spender", phone: "+973 3999 0002" })).customer;
+    const otherId = other.id ?? other._id;
+    await sell(cashier, storeA, { shiftId: shift1, customerId: otherId, lines: [coffeeLine(4)], payments: [{ method: "card", amount: "11.000" }] });
+    const quiet = (await post(admin.token, "/api/v1/customers", { name: "Never Bought", phone: "+973 3999 0003" })).customer;
+    const quietId = quiet.id ?? quiet._id;
+
+    const ids = async (query: Record<string, string>) =>
+      (await request.get("/api/v1/customers").query(query).set(auth(admin.token))).body.data.customers.map((c: { id: string }) => c.id);
+    expect(await ids({ sort: "totalSpent" })).toEqual([otherId, customerId, quietId]);
+    expect(await ids({ sort: "totalSpent", order: "asc" })).toEqual([quietId, customerId, otherId]);
+    expect(await ids({ sort: "lastSaleAt" })).toEqual([otherId, customerId, quietId]);
+    expect(await ids({ sort: "lastSaleAt", order: "asc" })).toEqual([quietId, customerId, otherId]);
+
+    for (const query of [{ sort: "spend" }, { order: "up" }]) {
+      const res = await request.get("/api/v1/customers").query(query).set(auth(admin.token));
+      expect(res.status, JSON.stringify(query)).toBe(400);
+    }
+  });
+
+  it("are rebuilt from existing sales by the backfill", async () => {
+    await Customer.collection.updateMany({}, { $unset: { totalSpentMinor: "", lastSaleAt: "" } });
+    const lastAt = (await Sale.findById(made[3].id))!.createdAt!.toISOString();
+
+    expect(await backfillCustomerTotals()).toEqual({ updated: 1, retried: 0, skipped: 0 });
+    expect((await getCustomer(customerId)).body.data.customer).toMatchObject({ totalSpent: "8.750", lastSaleAt: lastAt });
+    // Repeatable.
+    expect(await backfillCustomerTotals()).toEqual({ updated: 1, retried: 0, skipped: 0 });
+
+    // A saleCount that never matches the sales is reported, not overwritten.
+    await Customer.collection.updateOne({ _id: new mongoose.Types.ObjectId(customerId) }, { $set: { saleCount: 9, totalSpentMinor: 1 } });
+    expect(await backfillCustomerTotals()).toEqual({ updated: 0, retried: 5, skipped: 1 });
+    expect((await Customer.findById(customerId))!.totalSpentMinor).toBe(1);
   });
 });

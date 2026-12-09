@@ -20,7 +20,8 @@
     "migrate:phase4a1": "tsx scripts/migratePhase4a1.ts",
     "migrate:receipt-billable": "tsx scripts/migrateReceiptBillable.ts",
     "migrate:registers": "tsx scripts/migrateRegisters.ts",
-    "migrate": "npm run sync:indexes -- --apply && npm run sync:system-roles && npm run migrate:vendor-names && npm run migrate:phase4a1 && npm run migrate:receipt-billable && npm run migrate:registers"
+    "migrate:customer-totals": "tsx scripts/migrateCustomerTotals.ts",
+    "migrate": "npm run sync:indexes -- --apply && npm run sync:system-roles && npm run migrate:vendor-names && npm run migrate:phase4a1 && npm run migrate:receipt-billable && npm run migrate:registers && npm run migrate:customer-totals"
   },
   "repository": {
     "type": "git",

@@ -2989,3 +2989,27 @@ The Transaction History lists from the signed-off 4c contract. No new indexes (a
 Testing (1734 pass): `saleLists.test.ts` (9: visibility, summary shape, every filter, search,
 dates, paging, bad filters, across stores). `phase4cContract.test.ts` now expects no preview notes
 and a 401 on `/sales`.
+
+## 🧾 Sales — Phase 4c-3 list summary and customer totals (2026-12-09)
+
+Frontend asks from handbook Notes → 10 (Transaction History cards, Customers list columns).
+
+- Customer: `totalSpentMinor` (sum of each sale's `amountDue`, cash rounding included) and
+  `lastSaleAt` (the sale's `createdAt`), shown as `totalSpent` (money string) and `lastSaleAt` on
+  `GET /customers`, `/customers/:id`, the lookup and create/update. Checkout `$inc`s / `$max`es them
+  in the sale's transaction, after the sale is written. 4d returns must take refunds off
+  `totalSpentMinor`.
+- `GET /customers`: `sort=createdAt|totalSpent|lastSaleAt` and `order=asc|desc` (default
+  createdAt desc, `_id` tie-break). New indexes on `totalSpentMinor` and `lastSaleAt`.
+- Both sale lists return `summary` over the whole filter (one `$facet` aggregate):
+  `{ count, revenue, average, refunds, byMethod: { cash, card, wallet, bank_transfer } }`.
+  `revenue` is the sum of `amountDue`, so it equals the sum of `byMethod`. `refunds` is 0 until 4d.
+- Filters: `minAmount` / `maxAmount` on `amountDue` (inclusive, currency decimals; max < min is 400
+  on `maxAmount`). `q` also matches any line's item `name` or `sku`.
+- Backfill: `npm run migrate:customer-totals` (part of `npm run migrate`). Writes a customer's
+  figures only while `saleCount` still equals the sales counted, so a sale during the run is never
+  lost; retries up to 5 times, then reports the customer as skipped.
+
+Testing (1743 pass): `saleLists.test.ts` (+9: summary over the filter and visibility, empty
+summary, amount filters and bad amounts, item search, customer fields on get/list/lookup/create,
+sorting both ways, backfill incl. the saleCount guard).

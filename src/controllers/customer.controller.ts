@@ -38,6 +38,8 @@ export const list = asyncHandler(async (req: Request, res: Response) => {
     search: queryString(req.query.search),
     isActive: queryBoolean(req.query.isActive),
     hasTaxRegistrationNumber: queryBoolean(req.query.hasTaxRegistrationNumber),
+    sort: queryString(req.query.sort),
+    order: queryString(req.query.order),
     page: queryNumber(req.query.page),
     limit: queryNumber(req.query.limit),
   });

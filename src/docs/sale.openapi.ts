@@ -166,7 +166,7 @@ registry.registerPath({
   security,
   request: { params: storeIdParam, query: listSalesQuerySchema },
   responses: {
-    200: { description: "One page of sales.", content: json(successEnvelope("SaleListResponse", SaleListDataSchema, "Sales fetched successfully.")) },
+    200: { description: "One page of sales, plus `summary` (count, revenue, average, refunds, by method) for every sale the filter matches.", content: json(successEnvelope("SaleListResponse", SaleListDataSchema, "Sales fetched successfully.")) },
     400: validation400,
     401: TENANT_AUTH_401,
     403: errorResponse("No access to the store, or neither `sale:create` nor `sale:read` there.", "Access Denied: insufficient permissions.", 403),
@@ -210,7 +210,7 @@ registry.registerPath({
   security,
   request: { query: listOrganizationSalesQuerySchema },
   responses: {
-    200: { description: "One page of sales.", content: json(successEnvelope("OrganizationSaleListResponse", SaleListDataSchema, "Sales fetched successfully.")) },
+    200: { description: "One page of sales, plus `summary` (count, revenue, average, refunds, by method) for every sale the filter matches.", content: json(successEnvelope("OrganizationSaleListResponse", SaleListDataSchema, "Sales fetched successfully.")) },
     400: validation400,
     401: TENANT_AUTH_401,
     403: errorResponse("A `storeId` the caller cannot access, or no sales permission anywhere.", "Access Denied: insufficient permissions.", 403),
