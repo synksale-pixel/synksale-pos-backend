@@ -44,6 +44,9 @@ const DEFAULT_ROLE_TEMPLATES: DefaultRoleTemplate[] = [
       "sale:price_override",
       "sale:void",
       "sale:refund",
+      // Returns (Phase 4d): refunds to another tender, over a method's balance, or of a
+      // non-returnable item; managers approve these for cashiers at the till.
+      "sale:refund_override",
       // Shifts (Phase 4b): sees every shift's cash, force-closes a shift left open and records
       // cash movements and counts on other cashiers' shifts.
       "shift:read",

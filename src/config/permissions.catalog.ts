@@ -13,6 +13,7 @@ export type PermissionKey =
   | "sale:price_override"
   | "sale:void"
   | "sale:refund"
+  | "sale:refund_override"
   // Shifts and the cash drawer
   | "shift:read"
   | "shift:manage"
@@ -105,6 +106,14 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
   {
     key: "sale:refund",
     label: "Process Refunds",
+    category: "Sales",
+    minScope: "store",
+  },
+  {
+    // Refunding by a method the sale was not paid with (e.g. cash for a card sale), more than
+    // is left on a method, and returning an item marked not returnable (Phase 4d).
+    key: "sale:refund_override",
+    label: "Override Refund Rules",
     category: "Sales",
     minScope: "store",
   },

@@ -3013,3 +3013,48 @@ Frontend asks from handbook Notes → 10 (Transaction History cards, Customers l
 Testing (1743 pass): `saleLists.test.ts` (+9: summary over the filter and visibility, empty
 summary, amount filters and bad amounts, item search, customer fields on get/list/lookup/create,
 sorting both ways, backfill incl. the saleCount guard).
+
+## ↩️ Sales — Phase 4d contract: returns, voids, till approvals (2026-12-09)
+
+Contract preview for frontend sign-off: every route below answers 404 until 4d-1 (returns,
+approvals) and 4d-2 (voids, lists) ship. Built on decisions 3 and 10, the 20-Nov note (refunds
+stay manager-only, approval at the till) and the loyalty handoff.
+
+- `POST /stores/{storeId}/approvals` `{ email, password, action }` → `approvalToken` (single use,
+  this store and action, 2 minutes). Wrong credentials are 400 `APPROVAL_INVALID_CREDENTIALS`.
+- `POST /stores/{storeId}/sales/{saleId}/returns` (Idempotency-Key): `shiftId` (caller's own open
+  shift), `lines [{ saleLineId, quantity, restock? }]`, optional `refunds`, `reason`, `note`,
+  `approvalToken`. Returns `{ saleReturn, sale }`.
+- `POST /stores/{storeId}/sales/{saleId}/void` (Idempotency-Key): `reason`, `note`,
+  `approvalToken`. Whole sale, its own open shift, before any return.
+- `GET /stores/{storeId}/returns`, `GET /stores/{storeId}/returns/{returnId}`, `GET /returns`:
+  filters kind, saleId, shiftId, cashierId, customerId, reason, refundMethod, q, from/to; summary
+  `{ count, refunded, byMethod }`.
+- Sale gains `refunded`, `returns[]` and line `returnedQuantity`; the list summary's `refunds` is
+  the sum of `refunded`.
+- New permission `sale:refund_override` (store managers; org admins get everything). Run
+  `npm run migrate` on deploy (sync:system-roles).
+
+Defaults chosen for the frontend to confirm:
+1. Approval = manager's email + password on the till → a one-use token (2 min, store + action).
+2. A return is processed on the caller's own open shift, not the sale's (which may be closed); cash
+   comes out of that drawer and is capped at its expected cash.
+3. `refunds` omitted: non-cash tenders first, then cash. Another tender, more than is left on a
+   method, or a non-returnable item needs `sale:refund_override`.
+4. Refunds are the line's share of its net total, on the running quantity; the return that empties
+   the sale refunds exactly what is left of `amountDue`.
+5. `restock` defaults to true; false puts nothing back (no write-off document).
+6. Returns and voids share one credit-note series (`PFX-YY-R000045`), follow the sale's invoice
+   type, and get a ZATCA QR in Saudi.
+7. Void: the sale's own cashier on its own open shift, before any return; refunds every payment as
+   paid.
+8. Loyalty: proportional on the running refund, rounded; restored points get a fresh expiry;
+   applied even if the programme is off now.
+9. Shift: `transactionCount` +1, `totalRefunds` up, `salesByMethod` down (net), expected cash
+   down. Customer `totalSpent` down; `saleCount` and `lastSaleAt` unchanged.
+10. Fixed reasons (defective, damaged, wrong_item, changed_mind, cashier_error,
+    customer_cancelled, other + note). No return time limit yet.
+11. Returns have their own lists; `/sales` stays sales only.
+
+Testing (1753 pass): `saleReturnValidator.test.ts` (7), `phase4dContract.test.ts` (3: Swagger
+paths, schemas, previews; 404; permission seeding).

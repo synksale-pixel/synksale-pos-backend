@@ -2361,6 +2361,10 @@ export const SaleLineSchema = z
       example: 14,
     }),
     note: z.string().nullable().openapi({ example: null as unknown as string }),
+    returnedQuantity: z.number().openapi({
+      description: "(4d) How much of this line has been returned or voided so far. What can still be returned: quantity − returnedQuantity.",
+      example: 0,
+    }),
   })
   .openapi("SaleLine");
 
@@ -2448,7 +2452,22 @@ const saleCore = {
     description: "full: the customer has a TRN/GSTIN (prints the buyer); simplified: no buyer TRN; plain: the store has no TRN (no tax lines).",
     example: "simplified",
   }),
-  status: z.enum(["completed", "partially_returned", "returned", "voided"]).openapi({ description: "completed until a return or void (4d).", example: "completed" }),
+  status: z.enum(["completed", "partially_returned", "returned", "voided"]).openapi({
+    description: "completed until a return or void (4d): partially_returned while some quantity is left, returned once every line is fully returned, voided after a void.",
+    example: "completed",
+  }),
+  refunded: money("0.000", "(4d) Money given back on this sale so far, over all its returns and its void (refund `amount`s, cash rounding included)."),
+  returns: z
+    .array(
+      z.object({
+        id: objectId("665f1c2e8a4b3c0012ab5300"),
+        number: z.string().openapi({ example: "SEEF-26-R000045" }),
+        kind: z.enum(["return", "void"]).openapi({ example: "return" }),
+        amount: money("2.750", "What that document refunded."),
+        createdAt: isoDate("2026-12-09T11:00:00.000Z"),
+      })
+    )
+    .openapi({ description: "(4d) The credit notes against this sale, oldest first. Empty until one is made." }),
   storeId: objectId("665f1c2e8a4b3c0012ab3400"),
   store: PersonRefSchema.openapi({ description: "The store: id and its current name.", example: { id: "665f1c2e8a4b3c0012ab3400", name: "Seef Mall" } }),
   register: PersonRefSchema.openapi({ description: "The register (from the shift).", example: { id: "665f1c2e8a4b3c0012ab4200", name: "Counter 2" } }),
@@ -2497,7 +2516,7 @@ export const SaleListSummarySchema = z
     count: z.number().int().openapi({ description: "Sales the filter matches (same as `pagination.total`).", example: 42 }),
     revenue: money("1284.500", "Sum of `amountDue` (cash rounding included), so it equals the sum of `byMethod`."),
     average: money("30.583", "revenue / count, rounded half-up to the currency's decimals. \"0.000\" with no sales."),
-    refunds: money("0.000", "Money refunded on the filter's sales. Always 0 until returns (4d)."),
+    refunds: money("0.000", "Money given back on the filter's sales: the sum of their `refunded` (4d). Revenue stays gross; net = revenue − refunds."),
     byMethod: z
       .object({
         cash: money("512.250"),
@@ -2519,3 +2538,141 @@ export const SaleListDataSchema = z
     pagination: PaginationSchema,
   })
   .openapi("SaleListData");
+
+// ---------- Returns, voids and approvals (Phase 4d, contract) ----------
+
+export const ApprovalDataSchema = z
+  .object({
+    approvalToken: z.string().openapi({ description: "Send as `approvalToken` on the return or void. Single use.", example: "apv_8f3c1a…" }),
+    action: z.enum(["sale:refund", "sale:void", "sale:refund_override"]).openapi({ example: "sale:refund" }),
+    approvedBy: PersonRefSchema.openapi({ description: "The manager who approved.", example: { id: "665f1c2e8a4b3c0012ab1200", name: "Maryam Ali" } }),
+    storeId: objectId("665f1c2e8a4b3c0012ab3400"),
+    expiresAt: isoDate("2026-12-09T11:02:00.000Z"),
+  })
+  .openapi("ApprovalData");
+
+const SaleReturnLineSchema = z
+  .object({
+    id: objectId("665f1c2e8a4b3c0012ab5310"),
+    saleLineId: objectId("665f1c2e8a4b3c0012ab5110"),
+    lineNo: z.number().int().openapi({ description: "The sale line's number.", example: 1 }),
+    variantId: objectId("665f1c2e8a4b3c0012ab2100"),
+    productId: objectId("665f1c2e8a4b3c0012ab2000"),
+    name: z.string().openapi({ example: "Arabic Coffee 250g" }),
+    nameAr: z.string().nullable().openapi({ example: "قهوة عربية" }),
+    sku: z.string().nullable().openapi({ example: "COF-250" }),
+    hsnOrSac: z.string().nullable().openapi({ example: "0901" }),
+    unit: z.string().openapi({ example: "pcs" }),
+    quantity: z.number().openapi({ description: "Returned on this document.", example: 1 }),
+    unitPrice: money("1.250", "As charged on the sale."),
+    taxRate: z
+      .object({ id: objectId("665f1c2e8a4b3c0012ab1900"), name: z.string().openapi({ example: "VAT 10%" }), rate: z.number().openapi({ example: 10 }) })
+      .nullable(),
+    taxableAmount: money("0.959"),
+    taxAmount: money("0.096"),
+    taxComponents: z.array(SaleTaxComponentSchema),
+    total: money("1.055", "The share of the sale line's total for this quantity (after its discounts and points), VAT included."),
+    restocked: z.boolean().openapi({ description: "Stock went back up at the store. Always false for items that do not track stock.", example: true }),
+  })
+  .openapi("SaleReturnLine");
+
+const SaleRefundSchema = z
+  .object({
+    method: z.enum(SALE_PAYMENT_METHODS).openapi({ example: "card" }),
+    amount: money("1.055"),
+    reference: z.string().nullable().openapi({ example: "RFND 0091" }),
+  })
+  .openapi("SaleRefund");
+
+const SaleReturnTotalsSchema = z
+  .object({
+    taxableAmount: money("0.959"),
+    taxTotal: money("0.096"),
+    taxBreakdown: z.array(SaleTaxBreakdownSchema).openapi({ description: "VAT given back per rate (per component in India); empty on a plain credit note." }),
+    total: money("1.055", "Sum of the lines' totals: the credit note total, VAT included."),
+    roundingAdjustment: money("0.000", "Cash rounding on the cash part of the refund (signed); never part of the total or VAT."),
+    amountRefunded: money("1.055", "total + roundingAdjustment: what the refunds add up to."),
+  })
+  .openapi("SaleReturnTotals");
+
+const SaleReturnLoyaltySchema = z
+  .object({
+    reversed: z.number().int().openapi({ description: "Earned points taken back.", example: 10 }),
+    restored: z.number().int().openapi({ description: "Used points given back.", example: 500 }),
+    balance: z.number().int().openapi({ description: "The customer's balance right after this document (may be negative). Reprints show this.", example: 709 }),
+  })
+  .openapi("SaleReturnLoyalty", { description: "Saved on the credit note; never recalculated." });
+
+const saleReturnCore = {
+  _id: objectId("665f1c2e8a4b3c0012ab5300"),
+  id: objectId("665f1c2e8a4b3c0012ab5300"),
+  number: z.string().openapi({ description: "Credit note number, per store and fiscal year: {invoicePrefix}-{YY}-R000045. Returns and voids share the series.", example: "SEEF-26-R000045" }),
+  kind: z.enum(["return", "void"]).openapi({ example: "return" }),
+  sale: z
+    .object({
+      id: objectId("665f1c2e8a4b3c0012ab5100"),
+      number: z.string().openapi({ example: "SEEF-26-000123" }),
+      date: z.string().openapi({ example: "2026-12-07" }),
+      invoiceType: z.enum(["full", "simplified", "plain"]).openapi({ description: "The credit note follows the sale's type.", example: "simplified" }),
+    })
+    .openapi({ description: "The original sale, printed on the credit note." }),
+  storeId: objectId("665f1c2e8a4b3c0012ab3400"),
+  store: PersonRefSchema.openapi({ example: { id: "665f1c2e8a4b3c0012ab3400", name: "Seef Mall" } }),
+  register: PersonRefSchema.openapi({ description: "The processing shift's register.", example: { id: "665f1c2e8a4b3c0012ab4200", name: "Counter 1" } }),
+  shiftId: objectId("665f1c2e8a4b3c0012ab4501").openapi({ description: "The shift it was processed on (cash came out of its drawer)." }),
+  cashier: PersonRefSchema.openapi({ description: "Who processed it." }),
+  approvedBy: PersonRefSchema.nullable().openapi({ description: "The manager whose approval token was used; null when the cashier held the permission." }),
+  customer: SaleCustomerSnapshotSchema.nullable().openapi({ description: "As on the sale." }),
+  reason: z.enum(["defective", "damaged", "wrong_item", "changed_mind", "cashier_error", "customer_cancelled", "other"]).openapi({ example: "defective" }),
+  note: z.string().nullable().openapi({ example: null as unknown as string }),
+  date: z.string().openapi({ description: "The store's local date it was processed.", example: "2026-12-09" }),
+  fiscalYear: z.number().int().openapi({ example: 2026 }),
+  currency: z.object({ code: z.string().openapi({ example: "BHD" }), decimals: z.number().int().openapi({ example: 3 }) }),
+  totals: SaleReturnTotalsSchema,
+  refunds: z.array(SaleRefundSchema).openapi({ description: "How the money went back." }),
+  loyalty: SaleReturnLoyaltySchema.nullable().openapi({ description: "null when the sale had no loyalty rows (no customer, or the programme was off)." }),
+  createdAt: isoDate("2026-12-09T11:00:00.000Z"),
+};
+
+export const SaleReturnSummarySchema = z
+  .object({ ...saleReturnCore, lineCount: z.number().int().openapi({ example: 1 }) })
+  .openapi("SaleReturnSummary", { description: "A return or void as listed." });
+
+export const SaleReturnSchema = z
+  .object({
+    ...saleReturnCore,
+    seller: SaleSellerSchema,
+    lines: z.array(SaleReturnLineSchema),
+    zatcaQr: z.string().nullable().openapi({
+      description: "Saudi stores with a VAT number: the ZATCA Phase 1 QR payload for the credit note (total and VAT as refunded). null elsewhere.",
+      example: null as unknown as string,
+    }),
+  })
+  .openapi("SaleReturn", { description: "A credit note: a return of some items, or the void of a whole sale. Final: never edited." });
+
+export const SaleReturnDataSchema = z
+  .object({
+    saleReturn: SaleReturnSchema,
+    sale: SaleSummarySchema.openapi({ description: "The sale after this document: status, refunded, returns. Its lines' returnedQuantity is on GET of the sale." }),
+  })
+  .openapi("SaleReturnData");
+
+export const SaleReturnReadDataSchema = z.object({ saleReturn: SaleReturnSchema }).openapi("SaleReturnReadData");
+
+export const SaleReturnListSummarySchema = z
+  .object({
+    count: z.number().int().openapi({ example: 3 }),
+    refunded: money("12.300", "Sum of `amountRefunded` over every document the filter matches."),
+    byMethod: z
+      .object({ cash: money("4.300"), card: money("8.000"), wallet: money("0.000"), bank_transfer: money("0.000") })
+      .openapi({ description: "Money given back by method; every method present." }),
+  })
+  .openapi("SaleReturnListSummary");
+
+export const SaleReturnListDataSchema = z
+  .object({
+    saleReturns: z.array(SaleReturnSummarySchema).openapi({ description: "Newest first." }),
+    summary: SaleReturnListSummarySchema,
+    pagination: PaginationSchema,
+  })
+  .openapi("SaleReturnListData");
