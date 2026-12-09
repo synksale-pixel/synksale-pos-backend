@@ -1953,6 +1953,14 @@ export const CustomerSchema = z
       description: "Sales made to this customer (0 until 4c). A customer with sales cannot be deleted; deactivate them instead.",
       example: 0,
     }),
+    totalSpent: money(
+      "12.450",
+      "What the customer has paid on their sales: the sum of each sale's `amountDue` (cash rounding included), in the organization's currency. Updated by checkout; from 4d, returns take refunds off it."
+    ),
+    lastSaleAt: z.string().datetime().nullable().openapi({
+      description: "When their latest sale was made (server time). null if they have none.",
+      example: "2026-12-09T10:15:00.000Z",
+    }),
     createdAt: isoDate("2026-11-21T08:00:00.000Z"),
     updatedAt: isoDate("2026-11-21T08:00:00.000Z"),
   })
@@ -2484,9 +2492,30 @@ export const SaleSchema = z
 
 export const SaleDataSchema = z.object({ sale: SaleSchema }).openapi("SaleData");
 
+export const SaleListSummarySchema = z
+  .object({
+    count: z.number().int().openapi({ description: "Sales the filter matches (same as `pagination.total`).", example: 42 }),
+    revenue: money("1284.500", "Sum of `amountDue` (cash rounding included), so it equals the sum of `byMethod`."),
+    average: money("30.583", "revenue / count, rounded half-up to the currency's decimals. \"0.000\" with no sales."),
+    refunds: money("0.000", "Money refunded on the filter's sales. Always 0 until returns (4d)."),
+    byMethod: z
+      .object({
+        cash: money("512.250"),
+        card: money("700.000"),
+        wallet: money("72.250"),
+        bank_transfer: money("0.000"),
+      })
+      .openapi({ description: "Money taken by payment method; every method is present (0 when unused)." }),
+  })
+  .openapi("SaleListSummary", {
+    description:
+      "Figures for every sale the filter matches, not just this page. In the organization's currency. With `paymentMethod`, sales paid partly by another method still show that part under its own method.",
+  });
+
 export const SaleListDataSchema = z
   .object({
     sales: z.array(SaleSummarySchema).openapi({ description: "Newest first." }),
+    summary: SaleListSummarySchema,
     pagination: PaginationSchema,
   })
   .openapi("SaleListData");

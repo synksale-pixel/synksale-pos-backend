@@ -147,6 +147,12 @@ export const listCustomersQuerySchema = z.object({
     description: "`true`: only B2B customers (with a tax number); `false`: only those without.",
     example: "true",
   }),
+  sort: z.enum(["createdAt", "totalSpent", "lastSaleAt"]).optional().openapi({
+    description:
+      "Order by: `createdAt` (default), `totalSpent` (top customers) or `lastSaleAt` (with `order=asc`: not seen for longest; customers with no sale come first).",
+    example: "totalSpent",
+  }),
+  order: z.enum(["asc", "desc"]).optional().openapi({ description: "Default `desc`.", example: "desc" }),
   page: z.number().int().optional().openapi({ description: "1-based page number (default 1).", example: 1 }),
   limit: z.number().int().optional().openapi({ description: "Page size (default 20, max 100).", example: 20 }),
 });

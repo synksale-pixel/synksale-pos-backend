@@ -105,14 +105,14 @@ const COUNTRY_RULES =
   "**Country rules** (checked on the server, `400 VALIDATION_FAILED` on `taxRegistrationNumber`): the tax number must be valid for your organization's country (see the field). India: `stateCode` comes from the GSTIN's first two digits.";
 
 const RESPONSE_SHAPE =
-  "Response: the customer (`address` always present with nulls, `stateCode` read-only, `saleCount`). No loyalty points or wallet balance in v1.";
+  "Response: the customer (`address` always present with nulls, `stateCode` read-only, `saleCount`, `totalSpent` and `lastSaleAt` kept by checkout). Loyalty points are on `GET /customers/:id/loyalty`.";
 
 registry.registerPath({
   method: "get",
   path: base,
   tags,
   summary: "List customers",
-  description: [readNote, "", "Paginated, newest first. For the till's phone search use `GET /customers/lookup`, which is built for typing speed."].join("\n"),
+  description: [readNote, "", "Paginated, newest first; `sort=totalSpent|lastSaleAt` with `order` for top customers or those not seen lately. For the till's phone search use `GET /customers/lookup`, which is built for typing speed."].join("\n"),
   security,
   request: { query: listCustomersQuerySchema },
   responses: {

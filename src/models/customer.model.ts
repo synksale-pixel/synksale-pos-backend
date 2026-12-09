@@ -40,6 +40,10 @@ export interface ICustomer {
   isActive: boolean;
   /** Sales to this customer (incremented from 4c). Delete requires 0. */
   saleCount: number;
+  /** What the customer has paid on their sales (sum of `amountDue`), minor units. Net of refunds from 4d. */
+  totalSpentMinor: number;
+  /** When their latest sale was made (server time); null before the first. */
+  lastSaleAt: Date | null;
   isDelete: boolean;
   createdAt?: Date;
   updatedAt?: Date;
@@ -80,6 +84,8 @@ const customerSchema = new Schema<ICustomer, CustomerModel>(
     notes: nullableText,
     isActive: { type: Boolean, default: true },
     saleCount: { type: Number, default: 0, min: 0 },
+    totalSpentMinor: { type: Number, default: 0 },
+    lastSaleAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
@@ -96,6 +102,9 @@ customerSchema.pre("validate", function (next) {
 customerSchema.index({ organizationId: 1, phoneKey: 1 }, { unique: true, partialFilterExpression: { isDelete: false } });
 /** The list's default order (newest first). */
 customerSchema.index({ organizationId: 1, createdAt: -1, _id: -1 });
+/** `sort=totalSpent` and `sort=lastSaleAt` (top customers, not seen lately). */
+customerSchema.index({ organizationId: 1, totalSpentMinor: -1, _id: -1 });
+customerSchema.index({ organizationId: 1, lastSaleAt: -1, _id: -1 });
 
 customerSchema.plugin(tenantScopePlugin, { scope: "organization" });
 

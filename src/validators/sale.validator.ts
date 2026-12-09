@@ -187,8 +187,17 @@ export const listSalesQuerySchema = z.object({
   }),
   paymentMethod: z.enum(SALE_PAYMENT_METHODS).optional().openapi({ description: "Sales with a payment of this method.", example: "card" }),
   q: z.string().optional().openapi({
-    description: "Case-insensitive match in the sale `number`, the customer's name or phone. Matched literally; the first 100 characters are used.",
+    description:
+      "Case-insensitive match in the sale `number`, the customer's name or phone, or any line's item `name` or `sku`. Matched literally; the first 100 characters are used.",
     example: "SEEF-26-0001",
+  }),
+  minAmount: z.string().optional().openapi({
+    description: "Sales whose `amountDue` is at least this (inclusive), at the currency's decimals. Errors: `INVALID_AMOUNT`, `TOO_MANY_DECIMALS`.",
+    example: "10.000",
+  }),
+  maxAmount: z.string().optional().openapi({
+    description: "Sales whose `amountDue` is at most this (inclusive). Less than `minAmount` is `400` on `maxAmount`.",
+    example: "50.000",
   }),
   from: dateOnly("2026-12-01", "Sales on or after this date (the store's local day)."),
   to: dateOnly("2026-12-07", "Sales on or before this date (the store's local day, inclusive)."),

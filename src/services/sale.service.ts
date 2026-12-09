@@ -40,7 +40,7 @@ import { logger } from "../config/logger.config";
 import { buildPaginationMeta, resolvePaging } from "../utils/pagination";
 import { runOrganizationWide } from "../utils/requestContext";
 import { storesWithPermission } from "./permission.service";
-import { loyaltySettings, salesSettings } from "./organization.service";
+import { getOrganizationCurrency, loyaltySettings, salesSettings } from "./organization.service";
 import { claimVariants } from "./catalogClaims.service";
 import { applyMovement, readLevel } from "./stockLedger.service";
 import { fiscalYearOf, formatSaleNumber, nextDocumentNumber } from "./documentNumber.service";
@@ -672,6 +672,15 @@ export async function createSale(actor: ShiftActor, storeId: string, input: Crea
     { session }
   );
 
+  // The customer's spend and last visit (saleCount went up above, before the loyalty read).
+  if (customer) {
+    await Customer.updateOne(
+      { _id: customer._id, organizationId },
+      { $inc: { totalSpentMinor: amountDueMinor }, $max: { lastSaleAt: sale.createdAt ?? now } },
+      { session }
+    );
+  }
+
   logger.info(
     `Sale ${number}: total ${math.totalMinor} lines=${lines.length} shift=${shift._id} store=${storeId} org=${organizationId} by user=${actor.userId}`
   );
@@ -709,6 +718,8 @@ export interface ListSalesQuery {
   variantId?: string;
   paymentMethod?: string;
   q?: string;
+  minAmount?: string;
+  maxAmount?: string;
   from?: string;
   to?: string;
   page?: number;
@@ -719,7 +730,7 @@ const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Validates the filters into a Mongo filter (without the store / visibility part). */
-function saleFilters(query: ListSalesQuery, seesAll: boolean) {
+function saleFilters(query: ListSalesQuery, seesAll: boolean, decimals: number) {
   const filter: Record<string, unknown> = {};
   if (query.status !== undefined) {
     const statuses = query.status.split(",").map((s) => s.trim()).filter(Boolean);
@@ -756,6 +767,17 @@ function saleFilters(query: ListSalesQuery, seesAll: boolean) {
     }
     filter["payments.method"] = query.paymentMethod;
   }
+  // On amountDue (what the customer paid), inclusive at both ends.
+  const amount: Record<string, number> = {};
+  for (const [field, op] of [["minAmount", "$gte"], ["maxAmount", "$lte"]] as const) {
+    const value = query[field];
+    if (value === undefined) continue;
+    amount[op] = parseMoney(value, decimals, field);
+  }
+  if (amount.$gte !== undefined && amount.$lte !== undefined && amount.$gte > amount.$lte) {
+    throw invalid("maxAmount", "maxAmount must not be less than minAmount.");
+  }
+  if (Object.keys(amount).length) filter["totals.amountDueMinor"] = amount;
   const date: Record<string, string> = {};
   for (const [field, op] of [["from", "$gte"], ["to", "$lte"]] as const) {
     const value = query[field];
@@ -768,16 +790,58 @@ function saleFilters(query: ListSalesQuery, seesAll: boolean) {
   const term = query.q?.replace(/\0/g, "").trim().slice(0, 100);
   if (term) {
     const pattern = { $regex: escapeRegex(term), $options: "i" };
-    filter.$or = [{ number: pattern }, { "customer.name": pattern }, { "customer.phone": pattern }];
+    filter.$or = [
+      { number: pattern },
+      { "customer.name": pattern },
+      { "customer.phone": pattern },
+      { "lines.name": pattern },
+      { "lines.sku": pattern },
+    ];
   }
   return filter;
 }
 
-async function pageOfSales(filter: Record<string, unknown>, query: ListSalesQuery) {
+interface SummaryRow {
+  totals: { count: number; amountDueMinor: number }[];
+  methods: { _id: string; amountMinor: number }[];
+}
+
+/**
+ * Figures for every sale the filter matches, not one page: count, revenue (sum of `amountDue`,
+ * so it equals the sum of the payments), average and money by payment method. `refunds` is 0
+ * until returns exist (4d).
+ */
+async function summaryOfSales(filter: Record<string, unknown>, decimals: number) {
+  // aggregate does not cast, and organizationId arrives as a string.
+  const match = { ...filter, organizationId: oid(String(filter.organizationId)) };
+  const [row] = await Sale.aggregate<SummaryRow>([
+    { $match: match },
+    {
+      $facet: {
+        totals: [{ $group: { _id: null, count: { $sum: 1 }, amountDueMinor: { $sum: "$totals.amountDueMinor" } } }],
+        methods: [{ $unwind: "$payments" }, { $group: { _id: "$payments.method", amountMinor: { $sum: "$payments.amountMinor" } } }],
+      },
+    },
+  ]);
+  const count = row?.totals[0]?.count ?? 0;
+  const revenueMinor = row?.totals[0]?.amountDueMinor ?? 0;
+  const byMethodMinor = new Map((row?.methods ?? []).map((m) => [m._id, m.amountMinor]));
+  const fmt = (minor: number) => formatMoney(minor, decimals);
+  return {
+    count,
+    revenue: fmt(revenueMinor),
+    average: fmt(count ? Math.round(revenueMinor / count) : 0),
+    refunds: fmt(0),
+    byMethod: Object.fromEntries(SALE_PAYMENT_METHODS.map((method) => [method, fmt(byMethodMinor.get(method) ?? 0)])),
+  };
+}
+
+async function pageOfSales(filter: Record<string, unknown>, query: ListSalesQuery, decimals: number) {
   const { page, limit, skip } = resolvePaging(query);
-  const [sales, total] = await Promise.all([
+  const [sales, total, summary] = await Promise.all([
     Sale.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean<(ISale & { _id: ObjectId })[]>(),
     Sale.countDocuments(filter),
+    summaryOfSales(filter, decimals),
   ]);
   const storeIds = [...new Set(sales.map((sale) => String(sale.storeId)))];
   const stores = storeIds.length
@@ -788,8 +852,14 @@ async function pageOfSales(filter: Record<string, unknown>, query: ListSalesQuer
   const names = new Map(stores.map((store) => [String(store._id), store.name]));
   return {
     sales: sales.map((sale) => saleSummaryView(sale, names.get(String(sale.storeId)) ?? "")),
+    summary,
     pagination: buildPaginationMeta(page, limit, total),
   };
+}
+
+/** The organization's currency decimals: money filters and the summary are in it. */
+async function organizationDecimals(organizationId: string) {
+  return getCurrency(await getOrganizationCurrency(organizationId)).decimals;
 }
 
 /** A store's sales: all of them with `sale:read`, the caller's own with only `sale:create`. */
@@ -798,9 +868,14 @@ export async function listStoreSales(actor: ShiftActor, storeId: string, query: 
   if (!seesAll && !(await can(actor, storeId, "sale:create"))) {
     throw forbidden(null, "Listing sales needs sale:create or sale:read at this store.");
   }
-  const filter: Record<string, unknown> = { ...saleFilters(query, seesAll), organizationId: actor.organizationId, storeId: oid(storeId) };
+  const decimals = await organizationDecimals(actor.organizationId);
+  const filter: Record<string, unknown> = {
+    ...saleFilters(query, seesAll, decimals),
+    organizationId: actor.organizationId,
+    storeId: oid(storeId),
+  };
   if (!seesAll) filter.cashierId = oid(actor.userId);
-  return pageOfSales(filter, query);
+  return pageOfSales(filter, query, decimals);
 }
 
 /**
@@ -824,10 +899,11 @@ export async function listOrganizationSales(actor: ShiftActor, query: ListSalesQ
     if (visibility.length === 0) throw forbidden(null, "Listing sales needs sale:create or sale:read.");
   }
   // Filters AND with visibility, so they never widen it; q's own $or goes under $and.
-  const filters = saleFilters(query, true);
+  const decimals = await organizationDecimals(actor.organizationId);
+  const filters = saleFilters(query, true, decimals);
   const filter: Record<string, unknown> = { organizationId: actor.organizationId };
   const and: Record<string, unknown>[] = [filters];
   if (visibility.length) and.push({ $or: visibility });
   filter.$and = and;
-  return runOrganizationWide(() => pageOfSales(filter, query));
+  return runOrganizationWide(() => pageOfSales(filter, query, decimals));
 }

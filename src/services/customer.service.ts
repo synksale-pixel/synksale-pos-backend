@@ -19,7 +19,8 @@ import { buildPaginationMeta, resolvePaging } from "../utils/pagination";
 import { phoneKey, PHONE_LOOKUP_MIN_DIGITS } from "../utils/phone";
 import { taxIdProblem } from "../utils/taxId";
 import { logger } from "../config/logger.config";
-import { CountryDefinition, getCountryForCurrency } from "../config/currencies.config";
+import { CountryDefinition, getCountryForCurrency, getCurrency } from "../config/currencies.config";
+import { formatMoney } from "../utils/money";
 import { getOrganizationCurrency } from "./organization.service";
 import { formatFieldPath } from "../middleware/errorHandler.middleware";
 import {
@@ -32,6 +33,8 @@ export interface ListCustomersInput {
   search?: string;
   isActive?: boolean;
   hasTaxRegistrationNumber?: boolean;
+  sort?: string;
+  order?: string;
   page?: number;
   limit?: number;
 }
@@ -88,6 +91,30 @@ async function organizationCountry(organizationId: string): Promise<PhoneCountry
   return getCountryForCurrency(await getOrganizationCurrency(organizationId)) ?? NO_COUNTRY;
 }
 
+export const CUSTOMER_SORTS = ["createdAt", "totalSpent", "lastSaleAt"] as const;
+const SORT_PATHS: Record<(typeof CUSTOMER_SORTS)[number], string> = {
+  createdAt: "createdAt",
+  totalSpent: "totalSpentMinor",
+  lastSaleAt: "lastSaleAt",
+};
+
+/** The list order: `sort` (default createdAt), `order` (default desc), `_id` as the tie-break. */
+function listOrder(input: ListCustomersInput): Record<string, 1 | -1> {
+  const sort = input.sort ?? "createdAt";
+  if (!(CUSTOMER_SORTS as readonly string[]).includes(sort)) {
+    throw ApiError.invalidField("sort", `sort must be one of: ${CUSTOMER_SORTS.join(", ")}.`);
+  }
+  const order = input.order ?? "desc";
+  if (order !== "asc" && order !== "desc") throw ApiError.invalidField("order", "order must be asc or desc.");
+  const direction = order === "asc" ? 1 : -1;
+  return { [SORT_PATHS[sort as (typeof CUSTOMER_SORTS)[number]]]: direction, _id: direction };
+}
+
+/** The organization's currency decimals, for `totalSpent`. */
+async function organizationDecimals(organizationId: string): Promise<number> {
+  return getCurrency(await getOrganizationCurrency(organizationId)).decimals;
+}
+
 async function findCustomerOrThrow(organizationId: string, customerId: string) {
   const customer = await Customer.findOne({ _id: customerId, organizationId });
   if (!customer) throw notFound();
@@ -110,7 +137,7 @@ function stateCodeFor(country: PhoneCountry, trn: string | null): string | null 
   return country.code === "IN" && trn ? trn.slice(0, 2) : null;
 }
 
-function toView(customer: CustomerDocument) {
+function toView(customer: CustomerDocument, decimals: number) {
   return {
     _id: customer._id,
     id: customer._id,
@@ -124,6 +151,8 @@ function toView(customer: CustomerDocument) {
     notes: customer.notes ?? null,
     isActive: customer.isActive,
     saleCount: customer.saleCount ?? 0,
+    totalSpent: formatMoney(customer.totalSpentMinor ?? 0, decimals),
+    lastSaleAt: customer.lastSaleAt ?? null,
     createdAt: customer.createdAt,
     updatedAt: customer.updatedAt,
   };
@@ -151,7 +180,7 @@ function buildCustomer(organizationId: string, country: PhoneCountry, input: Cre
 // ==========================================
 
 /**
- * Paginated customers, newest first. `search` matches a case-insensitive prefix of any word of
+ * Paginated customers, newest first unless `sort`/`order` say otherwise. `search` matches a case-insensitive prefix of any word of
  * the name, the start of the normalised phone (at least PHONE_LOOKUP_MIN_DIGITS digits), an
  * email prefix, or a tax number prefix.
  */
@@ -181,13 +210,14 @@ export async function listCustomers(organizationId: string, input: ListCustomers
     filter.$or = or;
   }
 
-  const [total, customers] = await Promise.all([
+  const [total, customers, decimals] = await Promise.all([
     Customer.countDocuments(filter),
-    Customer.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit),
+    Customer.find(filter).sort(listOrder(input)).skip(skip).limit(limit),
+    organizationDecimals(organizationId),
   ]);
 
   return {
-    customers: customers.map(toView),
+    customers: customers.map((customer) => toView(customer, decimals)),
     pagination: buildPaginationMeta(page, limit, total),
   };
 }
@@ -198,7 +228,8 @@ export async function listCustomers(organizationId: string, input: ListCustomers
  */
 export async function lookupCustomer(organizationId: string, rawPhone: string | undefined) {
   const typed = rawPhone ?? "";
-  const key = phoneKey(typed, await organizationCountry(organizationId));
+  const [country, decimals] = await Promise.all([organizationCountry(organizationId), organizationDecimals(organizationId)]);
+  const key = phoneKey(typed, country);
   if (key.replace(/\D/g, "").length < PHONE_LOOKUP_MIN_DIGITS) {
     throw ApiError.invalidField("phone", `Type at least ${PHONE_LOOKUP_MIN_DIGITS} digits of the phone number.`);
   }
@@ -226,14 +257,15 @@ export async function lookupCustomer(organizationId: string, rawPhone: string | 
   const byId = new Map(found.map((customer) => [customer._id.toString(), customer]));
   const suggestions = ids.flatMap((id) => {
     const customer = byId.get(id.toString());
-    return customer ? [toView(customer)] : [];
+    return customer ? [toView(customer, decimals)] : [];
   });
 
-  return { match: match ? toView(match) : null, suggestions };
+  return { match: match ? toView(match, decimals) : null, suggestions };
 }
 
 export async function getCustomer(organizationId: string, customerId: string) {
-  return toView(await findCustomerOrThrow(organizationId, customerId));
+  const [customer, decimals] = await Promise.all([findCustomerOrThrow(organizationId, customerId), organizationDecimals(organizationId)]);
+  return toView(customer, decimals);
 }
 
 // ==========================================
@@ -260,7 +292,7 @@ export async function createCustomer(organizationId: string, input: CreateCustom
   }
 
   logger.info(`Customer created: ${customer._id} org=${organizationId} by user=${actorUserId}`);
-  return toView(customer);
+  return toView(customer, await organizationDecimals(organizationId));
 }
 
 /**
@@ -312,7 +344,7 @@ export async function updateCustomer(organizationId: string, customerId: string,
   }
 
   logger.info(`Customer updated: ${customerId} org=${organizationId} by user=${actorUserId}`);
-  return toView(customer);
+  return toView(customer, await organizationDecimals(organizationId));
 }
 
 /**
