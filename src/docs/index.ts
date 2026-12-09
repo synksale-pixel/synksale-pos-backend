@@ -24,6 +24,7 @@ import "./loyalty.openapi";
 import "./till.openapi";
 import "./shift.openapi";
 import "./sale.openapi";
+import "./saleReturn.openapi";
 import "./platformAuth.openapi";
 import "./platformOrganization.openapi";
 import "./platformAudit.openapi";
