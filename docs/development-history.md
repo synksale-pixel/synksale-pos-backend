@@ -3058,3 +3058,40 @@ Defaults chosen for the frontend to confirm:
 
 Testing (1753 pass): `saleReturnValidator.test.ts` (7), `phase4dContract.test.ts` (3: Swagger
 paths, schemas, previews; 404; permission seeding).
+
+## ↩️ Sales — Phase 4d-1 returns and till approvals (2026-12-10)
+
+The frontend signed off the 4d contract (handbook Notes → 11) with 4 questions and 5 response
+needs; this PR answers them in the contract and builds 4d-1.
+
+### Contract changes from the sign-off
+- `duplicate_charge` maps to `cashier_error` (no new reason).
+- A `sale:refund_override` approval also covers `sale:refund`, so one approval is enough.
+- `APPROVAL_INVALID` carries `errors[0].meta.reason`: `not_found`, `expired`, `used`,
+  `wrong_store`, `wrong_action`. An approver without the permission stays `403 APPROVER_NOT_ALLOWED`.
+- `RETURN_QUANTITY_EXCEEDED` meta renamed `returnable` → `remaining` (it is a quantity; `returnable`
+  is now the line's boolean).
+- Sale lines gain `returnable`; sales gain `approvedBy` and `voided` (4d-2 fills it); return list
+  rows gain `itemCount`.
+- Checkout approvals: `approvalToken` on POST /sales; approval actions `sale:discount` and
+  `sale:price_override` (which also covers the discount).
+- `INSUFFICIENT_DRAWER_CASH` shows `meta.expectedCash` only with `shift:read` (blind close).
+
+### Implemented
+- `POST /stores/:storeId/approvals` (Approval model: SHA-256 of the token, TTL a day after expiry).
+- `POST /stores/:storeId/sales/:saleId/returns` (SaleReturn model, credit-note series), the math in
+  `saleReturnMath.ts`; stock back as `sale_return` movements at the sale's unit cost; shift, sale,
+  customer and loyalty figures in the same transaction.
+- `GET /stores/:storeId/returns/:returnId` (reprint).
+- Sale list `summary.refunds` = sum of the sales' `refunded`.
+- Approval at checkout for discounts, price overrides and discounts above the limit.
+
+### Choices made during the build
+- Restock only for lines whose sale took stock (`stockAfter` not null).
+- The approval is used up in the request's transaction: a failed request leaves it usable; one
+  sent when not needed is ignored and stays usable.
+- Older sales lack the running fields; reads use `?? 0`, no migration needed. Run
+  `npm run migrate` on deploy for the new indexes.
+
+Testing (1779 pass): `saleReturns.test.ts` (15), `saleReturnMath.test.ts` (11), contract and
+validator tests updated.

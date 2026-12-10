@@ -1,6 +1,7 @@
 /**
- * Purpose: Swagger for Phase 4d sale returns, voids and till approvals, contract preview for
- * frontend sign-off. The routes answer 404 until the 4d implementation ships.
+ * Purpose: Swagger for Phase 4d sale returns, voids and till approvals.
+ * 4d-1 (live): approvals, returns and reading one credit note back. 4d-2 (contract preview,
+ * 404 until it ships): voids and the return lists.
  */
 import { registry, z } from "../config/openapi.registry";
 import {
@@ -26,7 +27,7 @@ const tags = ["Sale Returns"];
 const storeBase = `${API}/stores/{storeId}`;
 
 export const RETURN_PREVIEW =
-  "**Contract preview (Phase 4d):** documented for frontend sign-off; the route answers 404 until the returns implementation ships.";
+  "**Contract preview (Phase 4d-2):** documented for frontend sign-off; the route answers 404 until voids and the return lists ship.";
 
 const storeIdParam = z.object({
   storeId: z.string().openapi({ description: "Store ID (24-char hex ObjectId).", example: "665f1c2e8a4b3c0012ab3400" }),
@@ -42,8 +43,14 @@ const MONEY =
   "Amounts are decimal strings at the organization's currency decimals; more decimals than the currency has is `400 TOO_MANY_DECIMALS`.";
 
 const APPROVAL = [
-  "**Manager approval at the till:** a cashier without the permission asks a manager, who types their email and password on the till. The till calls `POST /stores/{storeId}/approvals` and sends the returned `approvalToken` with the return or void. The token is for this store and that one action, works once, and expires after 2 minutes. The document records the manager as `approvedBy`. A caller who holds the permission needs no token.",
+  "**Manager approval at the till:** a cashier without the permission asks a manager, who types their email and password on the till. The till calls `POST /stores/{storeId}/approvals` and sends the returned `approvalToken` with the return or void. The token is for this store and that one action, works once, and expires after 2 minutes. The document records the manager as `approvedBy`. A caller who holds the permission needs no token (one sent anyway is ignored and not used up).",
+  "",
+  "**Which approval:** without `sale:refund`, every return needs one (`sale:refund`). An override (another tender, more than is left on a method, an item that is not returnable) needs `sale:refund_override`; that approval also covers the refund, so a cashier holding neither permission needs only one approval, for `sale:refund_override`.",
 ].join("\n");
+
+/** The approval errors a return, void or checkout can answer, for the till's dialog. */
+export const APPROVAL_ERRORS =
+  "- `APPROVAL_INVALID`: the token cannot be used. `errors[0].meta.reason`: `not_found` (unknown), `expired` (older than 2 minutes), `used` (already used), `wrong_store` (approved at another store), `wrong_action` (approved for an action that does not cover this one);";
 
 const HOW_REFUND = [
   "**How the server works out the refund** (the till may preview, the response is what prints):",
@@ -85,13 +92,13 @@ registry.registerPath({
   tags,
   summary: "Manager approval at the till",
   description: [
-    RETURN_PREVIEW,
-    "",
-    "**Who:** any signed-in user with `sale:create` at the store asks; the approver is whoever's email and password are sent, and must hold `action` at this store (an organization role counts). The approver need not be signed in on this till; the till's session is untouched.",
+    "**Who:** any signed-in user with `sale:create` at the store asks; the approver is whoever's email and password are sent: an active user of this organization who holds `action` at this store (an organization role counts). The approver need not be signed in on this till; the till's session is untouched.",
     "",
     APPROVAL,
     "",
-    "A wrong email or password is `400 APPROVAL_INVALID_CREDENTIALS` (not 401, so the till's refresh/sign-out handling is not triggered). No rate limit yet (go-live list).",
+    "**At checkout:** `sale:discount` lets the cashier give a discount, `sale:price_override` a price change or a discount above `maxDiscountPercent` (it also covers the discount). Send the token as the sale's `approvalToken`.",
+    "",
+    "**Errors the dialog shows:** a wrong email or password is `400 APPROVAL_INVALID_CREDENTIALS` (not 401, so the till's refresh/sign-out handling is not triggered); an approver without the permission is `403 APPROVER_NOT_ALLOWED`. No rate limit yet (go-live list).",
   ].join("\n"),
   security,
   request: {
@@ -128,11 +135,11 @@ registry.registerPath({
   tags,
   summary: "Return items from a sale (credit note)",
   description: [
-    RETURN_PREVIEW,
+    "**Who:** `sale:create` at the store, on the caller's **own** open shift there (it need not be the sale's shift, which may be closed), plus `sale:refund`, or a manager's `approvalToken`. Overrides need `sale:refund_override` the same way.",
     "",
-    "**Who:** `sale:create` at the store, on the caller's **own** open shift there (it need not be the sale's shift, which may be closed), plus `sale:refund`, or a manager's `approvalToken` for `sale:refund`. Overrides need `sale:refund_override` the same way.",
+    "**Which sales:** the receipt is required (this sale's id, found by scanning or searching its number); only at the store that made the sale (another store's sale is 404); not a voided or fully returned sale. Items marked not returnable (`inventory.returnable: false`, `returnable` on the sale's lines) need `sale:refund_override`. No time limit yet.",
     "",
-    "**Which sales:** the receipt is required (this sale's id, found by scanning or searching its number); only at the store that made the sale (another store's sale is 404); not a voided or fully returned sale. Items marked not returnable (`inventory.returnable: false`) need `sale:refund_override`. No time limit yet.",
+    "**Restock:** a line with `restock` (default) puts the quantity back on the shelf at this store, at the cost it left at; only for items whose sale took stock (`stockAfter` not null on the sale line).",
     "",
     APPROVAL,
     "",
@@ -178,14 +185,14 @@ registry.registerPath({
       [
         "Codes:",
         "- `VALIDATION_FAILED`: a schema rule (a fractional quantity for a counted unit, a line twice, `other` without a note);",
-        "- `RETURN_QUANTITY_EXCEEDED`: more than is left to return. `errors[]` per line: `field` = `lines[i].quantity`, `meta`: `{ saleLineId, returnable }` (what is left);",
-        "- `APPROVAL_INVALID`: the token is unknown, expired, already used, for another store or another action;",
+        "- `RETURN_QUANTITY_EXCEEDED`: more than is left to return. `errors[]` per line: `field` = `lines[i].quantity`, `meta`: `{ saleLineId, remaining }` (what is left);",
+        APPROVAL_ERRORS,
         "- `TOO_MANY_DECIMALS`: a refund amount with more decimals than the currency.",
       ].join("\n"),
       "Only 1 of this line can still be returned.",
       400,
       "RETURN_QUANTITY_EXCEEDED",
-      [{ field: "lines[0].quantity", code: "RETURN_QUANTITY_EXCEEDED", meta: { saleLineId: "665f1c2e8a4b3c0012ab5110", returnable: 1 } }]
+      [{ field: "lines[0].quantity", code: "RETURN_QUANTITY_EXCEEDED", meta: { saleLineId: "665f1c2e8a4b3c0012ab5110", remaining: 1 } }]
     ),
     401: TENANT_AUTH_401,
     403: errorResponse(
@@ -193,8 +200,8 @@ registry.registerPath({
         "Codes:",
         "- (none): no `sale:create` at the store;",
         "- `SHIFT_NOT_YOURS`: the shift belongs to another cashier;",
-        "- `REFUND_NOT_ALLOWED`: no `sale:refund` and no valid approval for it;",
-        "- `REFUND_OVERRIDE_NOT_ALLOWED`: an override (another tender, over a method's balance, a non-returnable item) without `sale:refund_override` or an approval for it. `errors[0].meta`: `{ rule }` (`other_tender`, `over_tender`, `not_returnable`).",
+        "- `REFUND_NOT_ALLOWED`: no `sale:refund` and no `approvalToken`: open the approval dialog (`sale:refund`);",
+        "- `REFUND_OVERRIDE_NOT_ALLOWED`: an override (another tender, over a method's balance, a non-returnable item) without `sale:refund_override` and no `approvalToken`: open the approval dialog (`sale:refund_override`). `errors[0].meta`: `{ rule }` (`other_tender`, `over_tender`, `not_returnable`).",
       ].join("\n"),
       "Refunds need a manager's approval.",
       403,
@@ -211,7 +218,7 @@ registry.registerPath({
         "- `SHIFT_CLOSED`, `SHIFT_ON_BREAK`: the caller's shift cannot take refunds now;",
         "- `SALE_VOIDED`, `SALE_FULLY_RETURNED`: nothing left to return;",
         "- `REFUND_TOTAL_MISMATCH`: `refunds` do not add up. `meta`: `{ amountRefunded }`;",
-        "- `INSUFFICIENT_DRAWER_CASH`: the cash refund is more than the drawer's expected cash. `meta`: `{ expectedCash }`;",
+        "- `INSUFFICIENT_DRAWER_CASH`: the cash refund is more than the drawer's expected cash. `meta`: `{ expectedCash }`, only for callers with `shift:read` (blind close);",
         "- `STORE_NO_INVOICE_PREFIX`: the store has no invoice prefix.",
       ],
       { message: "Refunds add up to 1.000, but 1.055 is due back.", code: "REFUND_TOTAL_MISMATCH", errors: [{ field: "refunds", code: "REFUND_TOTAL_MISMATCH", meta: { amountRefunded: "1.055" } }] }
@@ -302,11 +309,7 @@ registry.registerPath({
   path: `${storeBase}/returns/{returnId}`,
   tags,
   summary: "Get a return or void (reprint the credit note)",
-  description: [
-    RETURN_PREVIEW,
-    "",
-    "**Who:** `sale:read` at the store, or the cashier who processed it. Exactly as saved; nothing is recalculated.",
-  ].join("\n"),
+  description: "**Who:** `sale:read` at the store, or the cashier who processed it. Exactly as saved; nothing is recalculated.",
   security,
   request: { params: returnParams },
   responses: {

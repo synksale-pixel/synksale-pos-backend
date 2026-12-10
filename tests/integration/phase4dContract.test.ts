@@ -1,6 +1,6 @@
 /**
  * Purpose: Phase 4d contract: the return, void, approval and return-list routes are documented in
- * Swagger and answer 404 until the implementation ships; sale:refund_override exists and is
+ * Swagger (voids and the lists marked as a 4d-2 preview and answering 404 until they ship); sale:refund_override exists and is
  * seeded to store managers (and org admins), not cashiers or accountants.
  */
 
@@ -32,8 +32,12 @@ describe("OpenAPI document", () => {
     for (const suffix of ["/sales/{saleId}/returns", "/sales/{saleId}/void"]) {
       const post = pathFor(suffix).post;
       expect(post.parameters.map((p: { name: string }) => p.name.toLowerCase())).toContain("idempotency-key");
-      expect(post.description).toContain("Contract preview (Phase 4d)");
     }
+    // 4d-1 is live; voids and the lists are still a preview.
+    expect(pathFor("/sales/{saleId}/returns").post.description).not.toContain("Contract preview");
+    expect(pathFor("/stores/{storeId}/approvals").post.description).not.toContain("Contract preview");
+    expect(pathFor("/sales/{saleId}/void").post.description).toContain("Contract preview (Phase 4d-2)");
+    expect(pathFor("/stores/{storeId}/returns").get.description).toContain("Contract preview (Phase 4d-2)");
 
     const schemas = res.body.components.schemas;
     expect(Object.keys(schemas)).toEqual(
@@ -61,13 +65,19 @@ describe("OpenAPI document", () => {
     );
     expect(props("SaleReturnLoyalty").sort()).toEqual(["balance", "restored", "reversed"]);
     expect(props("SaleSummary")).toEqual(expect.arrayContaining(["refunded", "returns"]));
-    expect(props("SaleLine")).toContain("returnedQuantity");
+    expect(props("SaleLine")).toEqual(expect.arrayContaining(["returnedQuantity", "returnable"]));
+    expect(props("SaleSummary")).toEqual(expect.arrayContaining(["voided", "approvedBy"]));
+    expect(props("SaleReturnSummary")).toEqual(expect.arrayContaining(["lineCount", "itemCount"]));
+    expect(props("CreateSaleInput")).toContain("approvalToken");
+    expect(schemas.CreateApprovalInput.properties.action.enum).toEqual(
+      expect.arrayContaining(["sale:refund", "sale:void", "sale:refund_override", "sale:discount", "sale:price_override"])
+    );
     expect(res.body.tags.map((t: { name: string }) => t.name)).toContain("Sale Returns");
   });
 });
 
 describe("routes", () => {
-  it("answer 404 until the 4d implementation", async () => {
+  it("the 4d-2 lists answer 404 until they ship", async () => {
     expect((await request.get("/api/v1/returns")).status).toBe(404);
   });
 });

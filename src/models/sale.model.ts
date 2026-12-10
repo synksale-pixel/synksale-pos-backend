@@ -2,7 +2,11 @@
 /**
  * Purpose: Sale model (Phase 4c checkout).
  * A completed, fully paid sale: everything its receipt or tax invoice prints, frozen at the moment
- * of sale. Never edited (returns and voids are their own documents, 4d) and never deleted.
+ * of sale. Never deleted, and what it printed is never edited: returns and voids are their own
+ * documents (SaleReturn, 4d), which only raise the running figures kept here (each line's
+ * returnedQuantityMilli, refundedMinor and refundedByMethodMinor, returnedTotalMinor, the loyalty
+ * points taken back and given back, `returns`, `status`). Sales made before 4d lack them: read
+ * them with `?? 0`.
  *
  * Money is stored in minor units of the organization's currency, quantities in milli units. The
  * seller, customer, tax rate and loyalty figures are snapshots, so a later edit to the store, the
@@ -51,6 +55,8 @@ export interface ISaleLine {
   /** Stock at the store right after this line; null for untracked items. */
   stockAfterMilli: number | null;
   note: string | null;
+  /** (4d) Returned or voided so far. */
+  returnedQuantityMilli?: number;
 }
 
 export interface ISalePayment {
@@ -115,6 +121,27 @@ export interface ISale {
   zatcaQr: string | null;
   soldAt: Date | null;
   notes: string | null;
+  /** (4d) The manager whose approval allowed a discount or price change at checkout. */
+  approvedBy?: { id: mongoose.Types.ObjectId; name: string } | null;
+  /** (4d) Money given back so far (refund amounts, cash rounding included), and by method. */
+  refundedMinor?: number;
+  refundedByMethodMinor?: Partial<Record<SalePaymentMethod, number>>;
+  /** (4d) Sum of the credit notes' totals (no rounding): the base of the loyalty proportion. */
+  returnedTotalMinor?: number;
+  /** (4d) Loyalty points taken back (of `loyalty.earned`) and given back (of `loyalty.redeemed`) so far. */
+  loyaltyReversed?: number;
+  loyaltyRestored?: number;
+  /** (4d) The credit notes against the sale, oldest first. */
+  returns?: { id: mongoose.Types.ObjectId; number: string; kind: "return" | "void"; amountMinor: number; createdAt: Date }[];
+  /** (4d-2) The void. */
+  voided?: {
+    at: Date;
+    by: { id: mongoose.Types.ObjectId; name: string };
+    approvedBy: { id: mongoose.Types.ObjectId; name: string } | null;
+    reason: string;
+    note: string | null;
+    returnId: mongoose.Types.ObjectId;
+  } | null;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -156,6 +183,7 @@ const lineSchema = new Schema<ISaleLine>({
   totalMinor: int,
   stockAfterMilli: { type: Number, default: null },
   note: nullableText,
+  returnedQuantityMilli: { type: Number, default: 0 },
 });
 
 const paymentSchema = new Schema<ISalePayment>(
@@ -223,6 +251,22 @@ const saleSchema = new Schema<ISale, SaleModel>(
     zatcaQr: nullableText,
     soldAt: { type: Date, default: null },
     notes: nullableText,
+    approvedBy: { type: new Schema({ id: Schema.Types.ObjectId, name: String }, { _id: false }), default: null },
+    refundedMinor: { type: Number, default: 0 },
+    refundedByMethodMinor: { type: Schema.Types.Mixed, default: () => ({}) },
+    returnedTotalMinor: { type: Number, default: 0 },
+    loyaltyReversed: { type: Number, default: 0 },
+    loyaltyRestored: { type: Number, default: 0 },
+    returns: {
+      type: [
+        new Schema(
+          { id: Schema.Types.ObjectId, number: String, kind: String, amountMinor: Number, createdAt: Date },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
+    voided: { type: Schema.Types.Mixed, default: null },
   },
   { timestamps: true }
 );

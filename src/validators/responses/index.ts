@@ -2365,6 +2365,11 @@ export const SaleLineSchema = z
       description: "(4d) How much of this line has been returned or voided so far. What can still be returned: quantity − returnedQuantity.",
       example: 0,
     }),
+    returnable: z.boolean().openapi({
+      description:
+        "(4d) The item's `inventory.returnable` setting as it is now. false: returning it needs `sale:refund_override` (or a manager's approval for it), so the Returns screen can mark it.",
+      example: true,
+    }),
   })
   .openapi("SaleLine");
 
@@ -2468,6 +2473,20 @@ const saleCore = {
       })
     )
     .openapi({ description: "(4d) The credit notes against this sale, oldest first. Empty until one is made." }),
+  voided: z
+    .object({
+      at: isoDate("2026-12-07T10:41:00.000Z"),
+      by: PersonRefSchema.openapi({ description: "The cashier who voided it.", example: { id: "665f1c2e8a4b3c0012ab1100", name: "Ahmed Ali" } }),
+      approvedBy: PersonRefSchema.nullable().openapi({ description: "The manager who approved the void; null when the cashier held sale:void." }),
+      reason: z.enum(["defective", "damaged", "wrong_item", "changed_mind", "cashier_error", "customer_cancelled", "other"]).openapi({ example: "cashier_error" }),
+      note: z.string().nullable().openapi({ example: "Rang up twice." }),
+      returnId: objectId("665f1c2e8a4b3c0012ab5300").openapi({ description: "The void's credit note." }),
+    })
+    .nullable()
+    .openapi({ description: "(4d-2) Who voided the sale, when and why; null unless `status` is voided." }),
+  approvedBy: PersonRefSchema.nullable().openapi({
+    description: "(4d) The manager whose approval let the cashier give a discount or change a price at checkout; null when none was needed.",
+  }),
   storeId: objectId("665f1c2e8a4b3c0012ab3400"),
   store: PersonRefSchema.openapi({ description: "The store: id and its current name.", example: { id: "665f1c2e8a4b3c0012ab3400", name: "Seef Mall" } }),
   register: PersonRefSchema.openapi({ description: "The register (from the shift).", example: { id: "665f1c2e8a4b3c0012ab4200", name: "Counter 2" } }),
@@ -2544,7 +2563,7 @@ export const SaleListDataSchema = z
 export const ApprovalDataSchema = z
   .object({
     approvalToken: z.string().openapi({ description: "Send as `approvalToken` on the return or void. Single use.", example: "apv_8f3c1a…" }),
-    action: z.enum(["sale:refund", "sale:void", "sale:refund_override"]).openapi({ example: "sale:refund" }),
+    action: z.enum(["sale:refund", "sale:void", "sale:refund_override", "sale:discount", "sale:price_override"]).openapi({ example: "sale:refund" }),
     approvedBy: PersonRefSchema.openapi({ description: "The manager who approved.", example: { id: "665f1c2e8a4b3c0012ab1200", name: "Maryam Ali" } }),
     storeId: objectId("665f1c2e8a4b3c0012ab3400"),
     expiresAt: isoDate("2026-12-09T11:02:00.000Z"),
@@ -2635,7 +2654,11 @@ const saleReturnCore = {
 };
 
 export const SaleReturnSummarySchema = z
-  .object({ ...saleReturnCore, lineCount: z.number().int().openapi({ example: 1 }) })
+  .object({
+    ...saleReturnCore,
+    lineCount: z.number().int().openapi({ example: 1 }),
+    itemCount: z.number().openapi({ description: "Total quantity on the document (sum of the lines' quantities).", example: 2 }),
+  })
   .openapi("SaleReturnSummary", { description: "A return or void as listed." });
 
 export const SaleReturnSchema = z

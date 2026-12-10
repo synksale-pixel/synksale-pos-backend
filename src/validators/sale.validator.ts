@@ -155,9 +155,19 @@ export const createSaleSchema = z
         example: "2026-12-07T10:30:00.000Z",
       }),
     notes: noteField(500, "Gift wrap requested"),
+    approvalToken: z
+      .string()
+      .min(1)
+      .max(2000)
+      .optional()
+      .openapi({
+        description:
+          "(4d) A manager's approval from POST /stores/{storeId}/approvals, for a cashier without the permission: `sale:discount` for a discount; `sale:price_override` for a price change or a discount above `maxDiscountPercent` (it also covers the discount). Single use, this store, 2 minutes. Ignored (and not used up) when the sale needs no approval.",
+        example: "apv_8f3c1a…",
+      }),
   })
   .strict({
-    message: "Unknown field. A sale has only shiftId, registerId, customerId, lines, discount, loyalty, payments, soldAt and notes.",
+    message: "Unknown field. A sale has only shiftId, registerId, customerId, lines, discount, loyalty, payments, soldAt, notes and approvalToken.",
   })
   .openapi("CreateSaleInput");
 
