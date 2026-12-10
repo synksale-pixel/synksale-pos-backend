@@ -8,7 +8,8 @@
  * - the server's price wins: a line whose `unitPrice` is not the variant's current price is
  *   409 PRICE_CHANGED (every such line listed with its current price), unless `priceOverride`
  *   by a cashier holding `sale:price_override`;
- * - discounts need `sale:discount`, and above `maxDiscountPercent` also `sale:price_override`;
+ * - discounts need `sale:discount`, and above `maxDiscountPercent` also `sale:price_override`; a
+ *   cashier without them sends a manager's `approvalToken` (4d), used up with the sale;
  * - payments must add up to the amount due exactly (sales are fully paid);
  * - stock never blocks a sale, whatever `settings.inventory.allowNegativeStock` says: it may go
  *   below zero and the receipt lists those items in `negativeStock` for a recount.
@@ -47,6 +48,7 @@ import { fiscalYearOf, formatSaleNumber, nextDocumentNumber } from "./documentNu
 import { computeBalance, expiryFor, maxRedeemablePoints, pointsEarned, pointsValueMinor } from "./loyaltyRules";
 import { cashRoundingAdjustment, computeSale, SaleTaxInput, zatcaQrPayload } from "./saleMath";
 import { localDate, ShiftActor } from "./shift.service";
+import { consumeApproval, requireCover, resolveApproval, ResolvedApproval } from "./approval.service";
 import { INVOICE_TYPES, SALE_STATUSES } from "../validators/sale.validator";
 import type { CreateSaleInput } from "../validators/sale.validator";
 
@@ -72,7 +74,7 @@ const invalid = (field: string, message: string) => ApiError.invalidField(field,
 // Views
 // ==========================================
 
-function lineView(line: ISaleLine, decimals: number) {
+function lineView(line: ISaleLine, decimals: number, returnable: boolean) {
   const fmt = (minor: number) => formatMoney(minor, decimals);
   return {
     id: line._id,
@@ -100,6 +102,8 @@ function lineView(line: ISaleLine, decimals: number) {
     total: fmt(line.totalMinor),
     stockAfter: line.stockAfterMilli === null || line.stockAfterMilli === undefined ? null : fromMilli(line.stockAfterMilli),
     note: line.note ?? null,
+    returnedQuantity: fromMilli(line.returnedQuantityMilli ?? 0),
+    returnable,
   };
 }
 
@@ -114,6 +118,19 @@ function coreView(sale: ISale & { _id: ObjectId }, storeName: string) {
     number: sale.number,
     invoiceType: sale.invoiceType,
     status: sale.status,
+    refunded: fmt(sale.refundedMinor ?? 0),
+    returns: (sale.returns ?? []).map((r) => ({ id: r.id, number: r.number, kind: r.kind, amount: fmt(r.amountMinor), createdAt: r.createdAt })),
+    voided: sale.voided
+      ? {
+          at: sale.voided.at,
+          by: { id: sale.voided.by.id, name: sale.voided.by.name },
+          approvedBy: sale.voided.approvedBy ? { id: sale.voided.approvedBy.id, name: sale.voided.approvedBy.name } : null,
+          reason: sale.voided.reason,
+          note: sale.voided.note ?? null,
+          returnId: sale.voided.returnId,
+        }
+      : null,
+    approvedBy: sale.approvedBy ? { id: sale.approvedBy.id, name: sale.approvedBy.name } : null,
     storeId: sale.storeId,
     store: { id: sale.storeId, name: storeName },
     register: { id: sale.registerId, name: sale.registerName },
@@ -173,8 +190,11 @@ function coreView(sale: ISale & { _id: ObjectId }, storeName: string) {
   };
 }
 
-/** The full receipt. */
-export function saleView(sale: ISale & { _id: ObjectId }, storeName: string) {
+/**
+ * The full receipt. `returnable` is each product's `inventory.returnable` now (by product id);
+ * a product not in it counts as returnable.
+ */
+export function saleView(sale: ISale & { _id: ObjectId }, storeName: string, returnable: Map<string, boolean> = new Map()) {
   const { decimals } = sale.currency;
   return {
     ...coreView(sale, storeName),
@@ -188,7 +208,7 @@ export function saleView(sale: ISale & { _id: ObjectId }, storeName: string) {
       headerText: sale.seller.headerText ?? null,
       footerText: sale.seller.footerText ?? null,
     },
-    lines: sale.lines.map((line) => lineView(line, decimals)),
+    lines: sale.lines.map((line) => lineView(line, decimals, returnable.get(String(line.productId)) ?? true)),
     negativeStock: sale.negativeStock.map((n) => ({ variantId: n.variantId, name: n.name, stockAfter: fromMilli(n.stockAfterMilli) })),
     zatcaQr: sale.zatcaQr ?? null,
     notes: sale.notes ?? null,
@@ -315,8 +335,17 @@ export async function createSale(actor: ShiftActor, storeId: string, input: Crea
     }
   });
 
+  // A manager's approval stands in for a missing permission; checked once, used up with the sale.
+  let approval: ResolvedApproval | null = null;
+  const approved = async (permission: string) => {
+    if (!input.approvalToken) return false;
+    approval ??= await resolveApproval(organizationId, storeId, input.approvalToken, session);
+    requireCover(approval, permission);
+    return true;
+  };
+
   // ---- Lines: items, quantities, prices ----
-  if (input.lines.some((line) => line.priceOverride) && !mayOverride) {
+  if (input.lines.some((line) => line.priceOverride) && !mayOverride && !(await approved("sale:price_override"))) {
     throw forbidden("PRICE_OVERRIDE_NOT_ALLOWED", "Changing a price needs sale:price_override.");
   }
   const loaded = await loadVariants(organizationId, input);
@@ -358,7 +387,8 @@ export async function createSale(actor: ShiftActor, storeId: string, input: Crea
   // ---- Discounts ----
   const cartDiscountMinor = input.discount === undefined ? 0 : parseMoney(input.discount, decimals, "discount");
   const afterLineMinor = resolved.reduce((sum, line) => sum + line.grossMinor - line.lineDiscountMinor, 0);
-  if ((cartDiscountMinor > 0 || resolved.some((line) => line.lineDiscountMinor > 0)) && !mayDiscount) {
+  const discounted = cartDiscountMinor > 0 || resolved.some((line) => line.lineDiscountMinor > 0);
+  if (discounted && !mayDiscount && !(await approved("sale:discount"))) {
     throw forbidden("DISCOUNT_NOT_ALLOWED", "You are not allowed to give discounts.");
   }
   if (cartDiscountMinor > afterLineMinor) {
@@ -369,7 +399,7 @@ export async function createSale(actor: ShiftActor, storeId: string, input: Crea
     const over = (discount: number, base: number) => discount > 0 && discount * 100 > base * maxPercent;
     const lineOver = resolved.findIndex((line) => over(line.lineDiscountMinor, line.grossMinor));
     const field = lineOver >= 0 ? `lines[${lineOver}].discount` : over(cartDiscountMinor, afterLineMinor) ? "discount" : null;
-    if (field) {
+    if (field && !(await approved("sale:price_override"))) {
       const message = `A discount can be at most ${maxPercent}% without a manager's override.`;
       throw ApiError.coded(409, "DISCOUNT_ABOVE_LIMIT", message, [
         { field, code: "DISCOUNT_ABOVE_LIMIT", message, meta: { maxDiscountPercent: maxPercent } },
@@ -534,6 +564,12 @@ export async function createSale(actor: ShiftActor, storeId: string, input: Crea
       milli: stockAfter[index]!,
     });
   });
+  let approvedBy: { id: ObjectId; name: string } | null = null;
+  if (approval) {
+    await consumeApproval(organizationId, approval, `sale:${saleId}`, session);
+    approvedBy = (approval as ResolvedApproval).approvedBy;
+  }
+
   const negativeStock = [...finalLevel.values()]
     .filter((level) => level.milli < 0)
     .map((level) => ({ variantId: level.variantId, name: level.name, stockAfterMilli: level.milli }));
@@ -667,6 +703,7 @@ export async function createSale(actor: ShiftActor, storeId: string, input: Crea
         zatcaQr,
         soldAt: input.soldAt ? new Date(input.soldAt) : null,
         notes: input.notes ?? null,
+        approvedBy,
       },
     ],
     { session }
@@ -684,7 +721,8 @@ export async function createSale(actor: ShiftActor, storeId: string, input: Crea
   logger.info(
     `Sale ${number}: total ${math.totalMinor} lines=${lines.length} shift=${shift._id} store=${storeId} org=${organizationId} by user=${actor.userId}`
   );
-  return { sale: saleView(sale.toObject() as ISale & { _id: ObjectId }, store.name) };
+  const returnable = new Map(resolved.map((line) => [String(line.product._id), line.product.inventory?.returnable !== false]));
+  return { sale: saleView(sale.toObject() as ISale & { _id: ObjectId }, store.name, returnable) };
 }
 
 // ==========================================
@@ -701,7 +739,11 @@ export async function getSale(actor: ShiftActor, storeId: string, saleId: string
     throw forbidden(null, "Viewing another cashier's sale needs sale:read at this store.");
   }
   const store = await Store.findOne({ _id: storeId, organizationId: actor.organizationId, isDelete: { $in: [true, false, null] } }).select("name");
-  return { sale: saleView(sale.toObject() as ISale & { _id: ObjectId }, store?.name ?? "") };
+  const products = await Product.find({ organizationId: actor.organizationId, _id: { $in: sale.lines.map((line) => line.productId) } })
+    .select("inventory")
+    .lean<{ _id: ObjectId; inventory?: { returnable?: boolean } }[]>();
+  const returnable = new Map(products.map((p) => [String(p._id), p.inventory?.returnable !== false]));
+  return { sale: saleView(sale.toObject() as ISale & { _id: ObjectId }, store?.name ?? "", returnable) };
 }
 
 // ==========================================
@@ -802,14 +844,14 @@ function saleFilters(query: ListSalesQuery, seesAll: boolean, decimals: number) 
 }
 
 interface SummaryRow {
-  totals: { count: number; amountDueMinor: number }[];
+  totals: { count: number; amountDueMinor: number; refundedMinor: number }[];
   methods: { _id: string; amountMinor: number }[];
 }
 
 /**
  * Figures for every sale the filter matches, not one page: count, revenue (sum of `amountDue`,
- * so it equals the sum of the payments), average and money by payment method. `refunds` is 0
- * until returns exist (4d).
+ * so it equals the sum of the payments), average and money by payment method, and `refunds`: the
+ * money given back on those sales (their `refunded`, 4d).
  */
 async function summaryOfSales(filter: Record<string, unknown>, decimals: number) {
   // aggregate does not cast, and organizationId arrives as a string.
@@ -818,7 +860,16 @@ async function summaryOfSales(filter: Record<string, unknown>, decimals: number)
     { $match: match },
     {
       $facet: {
-        totals: [{ $group: { _id: null, count: { $sum: 1 }, amountDueMinor: { $sum: "$totals.amountDueMinor" } } }],
+        totals: [
+          {
+            $group: {
+              _id: null,
+              count: { $sum: 1 },
+              amountDueMinor: { $sum: "$totals.amountDueMinor" },
+              refundedMinor: { $sum: { $ifNull: ["$refundedMinor", 0] } },
+            },
+          },
+        ],
         methods: [{ $unwind: "$payments" }, { $group: { _id: "$payments.method", amountMinor: { $sum: "$payments.amountMinor" } } }],
       },
     },
@@ -831,7 +882,7 @@ async function summaryOfSales(filter: Record<string, unknown>, decimals: number)
     count,
     revenue: fmt(revenueMinor),
     average: fmt(count ? Math.round(revenueMinor / count) : 0),
-    refunds: fmt(0),
+    refunds: fmt(row?.totals[0]?.refundedMinor ?? 0),
     byMethod: Object.fromEntries(SALE_PAYMENT_METHODS.map((method) => [method, fmt(byMethodMinor.get(method) ?? 0)])),
   };
 }

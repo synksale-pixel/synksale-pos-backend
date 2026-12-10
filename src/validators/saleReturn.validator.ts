@@ -1,5 +1,5 @@
 /**
- * Purpose: Sale Return, Void and Approval Validators (Phase 4d, contract).
+ * Purpose: Sale Return, Void and Approval Validators (Phase 4d).
  *
  * A return gives back some or all of a sale's items against the receipt; a void cancels a whole
  * sale while its shift is still open. Both are their own documents (a credit note, numbered
@@ -25,8 +25,22 @@ import { SALE_MAX_LINES, SALE_MAX_PAYMENTS } from "./sale.validator";
 
 export const RETURN_KINDS = ["return", "void"] as const;
 export const RETURN_REASONS = ["defective", "damaged", "wrong_item", "changed_mind", "cashier_error", "customer_cancelled", "other"] as const;
-/** What a manager can approve at the till. */
-export const APPROVAL_ACTIONS = ["sale:refund", "sale:void", "sale:refund_override"] as const;
+/** What a manager can approve at the till: returns and voids (4d), discounts and price changes at checkout. */
+export const APPROVAL_ACTIONS = ["sale:refund", "sale:void", "sale:refund_override", "sale:discount", "sale:price_override"] as const;
+export type ApprovalAction = (typeof APPROVAL_ACTIONS)[number];
+/**
+ * What an approval for each action covers: an override also covers the plain action, so one
+ * manager approval is enough for a cashier who holds neither.
+ */
+export const APPROVAL_COVERS: Record<ApprovalAction, readonly string[]> = {
+  "sale:refund": ["sale:refund"],
+  "sale:void": ["sale:void"],
+  "sale:refund_override": ["sale:refund_override", "sale:refund"],
+  "sale:discount": ["sale:discount"],
+  "sale:price_override": ["sale:price_override", "sale:discount"],
+};
+/** Why an approval token was refused (`APPROVAL_INVALID`, `errors[0].meta.reason`). */
+export const APPROVAL_INVALID_REASONS = ["not_found", "expired", "used", "wrong_store", "wrong_action"] as const;
 /** How long an approval token stays usable. */
 export const APPROVAL_TTL_SECONDS = 120;
 
@@ -51,7 +65,7 @@ const approvalTokenField = z
   .optional()
   .openapi({
     description:
-      "From POST /stores/{storeId}/approvals, when the caller lacks the permission this needs. Single use, for this store, valid 2 minutes. Ignored when the caller holds the permission themselves.",
+      "From POST /stores/{storeId}/approvals, when the caller lacks the permission this needs. Single use, for this store, valid 2 minutes. Ignored (and not used up) when the caller holds the permission themselves. A `sale:refund_override` approval also covers `sale:refund`.",
     example: "apv_8f3c1a…",
   });
 
@@ -69,7 +83,11 @@ export const createApprovalSchema = z
     password: z.string().min(1, { message: "Enter the approver's password." }).max(200).openapi({ example: "••••••••" }),
     action: z
       .enum(APPROVAL_ACTIONS, { message: `action must be one of: ${APPROVAL_ACTIONS.join(", ")}.` })
-      .openapi({ description: "The permission being approved. The approver must hold it at this store.", example: "sale:refund" }),
+      .openapi({
+        description:
+          "The permission being approved; the approver must hold it at this store. `sale:refund`, `sale:void`, `sale:refund_override` for returns and voids; `sale:discount`, `sale:price_override` at checkout. `sale:refund_override` also covers `sale:refund`, and `sale:price_override` also covers `sale:discount`, so one approval is always enough.",
+        example: "sale:refund",
+      }),
   })
   .strict({ message: "Unknown field. An approval has only email, password and action." })
   .openapi("CreateApprovalInput");

@@ -48,7 +48,7 @@ const EFFECTS = [
 ].join("\n");
 
 const WHO_SELL = [
-  "**Who:** `sale:create` at an active store, on the caller's **own** open shift there. Discounts need `sale:discount`; a price change, or a discount above `maxDiscountPercent`, needs `sale:price_override`.",
+  "**Who:** `sale:create` at an active store, on the caller's **own** open shift there. Discounts need `sale:discount`; a price change, or a discount above `maxDiscountPercent`, needs `sale:price_override`. A cashier without them asks a manager at the till (`POST /stores/{storeId}/approvals`, action `sale:discount` or `sale:price_override`, which also covers the discount) and sends the sale again with `approvalToken`; the sale records the manager as `approvedBy`.",
 ].join("\n");
 
 const WHO_READ =
@@ -103,6 +103,7 @@ registry.registerPath({
         "- `LOYALTY_BELOW_MINIMUM`: the customer's balance is under `minRedeemPoints`. `meta`: `{ balance, minRedeemPoints }`;",
         "- `LOYALTY_OVER_LIMIT`: more points than allowed on this bill. `meta`: `{ maxPoints }`;",
         "- `LOYALTY_NEEDS_CUSTOMER`: points sent without a customer;",
+        "- `APPROVAL_INVALID`: the `approvalToken` cannot be used. `errors[0].meta.reason`: `not_found`, `expired`, `used`, `wrong_store`, `wrong_action` (e.g. a `sale:discount` approval for a price change);",
         "- `TOO_MANY_DECIMALS`: an amount with more decimals than the currency.",
       ].join("\n"),
       "Payments add up to 5.000, but 5.290 is due.",
@@ -116,8 +117,8 @@ registry.registerPath({
         "No access to the store, or a missing permission. Codes:",
         "- (none): no `sale:create` at the store;",
         "- `SHIFT_NOT_YOURS`: the shift belongs to another cashier;",
-        "- `DISCOUNT_NOT_ALLOWED`: a discount without `sale:discount`;",
-        "- `PRICE_OVERRIDE_NOT_ALLOWED`: `priceOverride` without `sale:price_override`.",
+        "- `DISCOUNT_NOT_ALLOWED`: a discount without `sale:discount` and no `approvalToken`: ask for a `sale:discount` approval;",
+        "- `PRICE_OVERRIDE_NOT_ALLOWED`: `priceOverride` without `sale:price_override` and no `approvalToken`: ask for a `sale:price_override` approval.",
       ].join("\n"),
       "You are not allowed to give discounts.",
       403,
@@ -135,7 +136,7 @@ registry.registerPath({
         "- `SHIFT_REGISTER_MISMATCH`: `registerId` is not the shift's register. `meta`: `{ registerId }` (the shift's);",
         "- `STORE_NO_INVOICE_PREFIX`: the store has no invoice prefix yet; a manager sets one in store settings;",
         "- `PRICE_CHANGED`: a line's `unitPrice` is not the current price. `errors[]`, one per line: `field` = `lines[i].unitPrice`, `meta`: `{ variantId, currentPrice }`. Update the cart and send again;",
-        "- `DISCOUNT_ABOVE_LIMIT`: a discount above `maxDiscountPercent` of its line or of the cart, without `sale:price_override`. `meta`: `{ maxDiscountPercent }`;",
+        "- `DISCOUNT_ABOVE_LIMIT`: a discount above `maxDiscountPercent` of its line or of the cart, without `sale:price_override` and no `approvalToken`: ask for a `sale:price_override` approval. `meta`: `{ maxDiscountPercent }`;",
         "- `PRODUCT_INACTIVE`: a deactivated item. `field` = `lines[i].variantId`;",
         "- `CUSTOMER_INACTIVE`: the customer is deactivated;",
         "- `CUSTOMER_GSTIN_OUT_OF_STATE`: India, the customer's GSTIN is from another state;",

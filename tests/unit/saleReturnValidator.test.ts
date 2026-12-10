@@ -80,7 +80,10 @@ describe("voidSaleSchema", () => {
 describe("createApprovalSchema", () => {
   it("needs an email, a password and a known action", () => {
     expect(createApprovalSchema.safeParse({ email: " Maryam@AlNoor.bh ", password: "x", action: "sale:void" }).data?.email).toBe("maryam@alnoor.bh");
-    expect(createApprovalSchema.safeParse({ email: "maryam@alnoor.bh", password: "x", action: "sale:discount" }).success).toBe(false);
+    // Checkout approvals (4d-1): discounts and price changes too; other permissions are not approvable.
+    expect(createApprovalSchema.safeParse({ email: "maryam@alnoor.bh", password: "x", action: "sale:discount" }).success).toBe(true);
+    expect(createApprovalSchema.safeParse({ email: "maryam@alnoor.bh", password: "x", action: "sale:price_override" }).success).toBe(true);
+    expect(createApprovalSchema.safeParse({ email: "maryam@alnoor.bh", password: "x", action: "shift:manage" }).success).toBe(false);
     expect(createApprovalSchema.safeParse({ email: "maryam", password: "x", action: "sale:refund" }).success).toBe(false);
     expect(createApprovalSchema.safeParse({ email: "maryam@alnoor.bh", password: "", action: "sale:refund" }).success).toBe(false);
   });
