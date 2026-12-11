@@ -1,6 +1,6 @@
 /**
  * Purpose: Phase 4d contract: the return, void, approval and return-list routes are documented in
- * Swagger (voids and the lists marked as a 4d-2 preview and answering 404 until they ship); sale:refund_override exists and is
+ * Swagger, none marked as a preview any more; sale:refund_override exists and is
  * seeded to store managers (and org admins), not cashiers or accountants.
  */
 
@@ -33,11 +33,12 @@ describe("OpenAPI document", () => {
       const post = pathFor(suffix).post;
       expect(post.parameters.map((p: { name: string }) => p.name.toLowerCase())).toContain("idempotency-key");
     }
-    // 4d-1 is live; voids and the lists are still a preview.
+    // 4d-1 and 4d-2 are live: no previews left.
     expect(pathFor("/sales/{saleId}/returns").post.description).not.toContain("Contract preview");
     expect(pathFor("/stores/{storeId}/approvals").post.description).not.toContain("Contract preview");
-    expect(pathFor("/sales/{saleId}/void").post.description).toContain("Contract preview (Phase 4d-2)");
-    expect(pathFor("/stores/{storeId}/returns").get.description).toContain("Contract preview (Phase 4d-2)");
+    expect(pathFor("/sales/{saleId}/void").post.description).not.toContain("Contract preview");
+    expect(pathFor("/stores/{storeId}/returns").get.description).not.toContain("Contract preview");
+    expect(pathFor("/v1/returns").get.description).not.toContain("Contract preview");
 
     const schemas = res.body.components.schemas;
     expect(Object.keys(schemas)).toEqual(
@@ -77,8 +78,8 @@ describe("OpenAPI document", () => {
 });
 
 describe("routes", () => {
-  it("the 4d-2 lists answer 404 until they ship", async () => {
-    expect((await request.get("/api/v1/returns")).status).toBe(404);
+  it("the 4d-2 list is mounted and needs a signed-in user", async () => {
+    expect((await request.get("/api/v1/returns")).status).toBe(401);
   });
 });
 

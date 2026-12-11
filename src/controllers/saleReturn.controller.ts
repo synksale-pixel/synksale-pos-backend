@@ -1,5 +1,5 @@
 /**
- * Purpose: Sale Return Controller (Phase 4d-1): till approvals, returns, reading a credit note.
+ * Purpose: Sale Return Controller (Phase 4d): till approvals, returns, voids, reading and listing credit notes.
  * Store routes run after scopeToStore, which has verified the caller may access the store. Who may
  * refund, override or read which document is decided in the services.
  */
@@ -12,7 +12,7 @@ import { resolveOrganizationId } from "../utils/requestOrganization";
 import { IUser } from "../models/user.model";
 import { shiftActor } from "../services/shift.service";
 import { createApproval } from "../services/approval.service";
-import { createSaleReturn, getSaleReturn } from "../services/saleReturn.service";
+import { createSaleReturn, getSaleReturn, listOrganizationReturns, listStoreReturns, voidSale } from "../services/saleReturn.service";
 import { sendIdempotent } from "./stock.controller";
 
 const actorOf = (req: Request) =>
@@ -30,6 +30,45 @@ export const createReturn = asyncHandler(async (req: Request, res: Response) => 
   const storeId = storeIdOf(req);
   const saleId = req.params.saleId as string;
   await sendIdempotent(req, res, "Return completed successfully.", (session) => createSaleReturn(actor, storeId, saleId, req.body, session));
+});
+
+export const voidOne = asyncHandler(async (req: Request, res: Response) => {
+  const actor = actorOf(req);
+  const storeId = storeIdOf(req);
+  const saleId = req.params.saleId as string;
+  await sendIdempotent(req, res, "Sale voided successfully.", (session) => voidSale(actor, storeId, saleId, req.body, session));
+});
+
+const queryString = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
+
+const queryNumber = (value: unknown): number | undefined => {
+  const text = queryString(value);
+  return text !== undefined && text.trim() !== "" ? Number(text) : undefined;
+};
+
+const listQuery = (req: Request) => ({
+  kind: queryString(req.query.kind),
+  saleId: queryString(req.query.saleId),
+  shiftId: queryString(req.query.shiftId),
+  cashierId: queryString(req.query.cashierId),
+  customerId: queryString(req.query.customerId),
+  reason: queryString(req.query.reason),
+  refundMethod: queryString(req.query.refundMethod),
+  q: queryString(req.query.q),
+  from: queryString(req.query.from),
+  to: queryString(req.query.to),
+  page: queryNumber(req.query.page),
+  limit: queryNumber(req.query.limit),
+});
+
+export const listForStore = asyncHandler(async (req: Request, res: Response) => {
+  const result = await listStoreReturns(actorOf(req), storeIdOf(req), listQuery(req));
+  res.status(200).json(new ApiResponse(200, result, "Returns fetched successfully."));
+});
+
+export const listForOrganization = asyncHandler(async (req: Request, res: Response) => {
+  const result = await listOrganizationReturns(actorOf(req), { ...listQuery(req), storeId: queryString(req.query.storeId) });
+  res.status(200).json(new ApiResponse(200, result, "Returns fetched successfully."));
 });
 
 export const getReturn = asyncHandler(async (req: Request, res: Response) => {
