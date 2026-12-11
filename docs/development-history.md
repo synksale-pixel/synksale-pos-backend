@@ -3095,3 +3095,40 @@ needs; this PR answers them in the contract and builds 4d-1.
 
 Testing (1779 pass): `saleReturns.test.ts` (15), `saleReturnMath.test.ts` (11), contract and
 validator tests updated.
+
+## ↩️ Sales — Phase 4d-2 voids and return lists (2026-12-11)
+
+Completes 4d. The frontend bound all of 4d-1 and is waiting on these (handbook Notes → 11 →
+"Frontend reply", "Waiting for 4d-2").
+
+### Implemented
+- `POST /stores/:storeId/sales/:saleId/void` (Idempotency-Key): `reason`, `note`, `approvalToken`.
+  The sale's own cashier (`403 SHIFT_NOT_YOURS`, even for a manager), on the sale's own shift while
+  open (`409 VOID_SHIFT_CLOSED`, `SHIFT_ON_BREAK`), before any return (`409 SALE_HAS_RETURNS`),
+  with `sale:void` or a manager's approval for it (`403 VOID_NOT_ALLOWED`). Writes a credit note of
+  kind `void` in the same `R` series: every line in full (the sale line's own figures), the sale's
+  totals and tax breakdown copied, every payment back by its own method and amount (so the refund
+  is exactly `amountDue`, rounding included), all stock back at the sale's cost, all loyalty
+  reversed. The sale gets `status: voided` and `voided { at, by, approvedBy, reason, note, returnId }`.
+- `GET /stores/:storeId/returns` and `GET /returns`: visibility as for the sale lists (`sale:read`
+  everything, `sale:create` own documents only, `cashierId` then ignored); filters kind, saleId,
+  shiftId, cashierId, customerId, reason, refundMethod, q (credit note number, sale number,
+  customer name/phone, line name/sku), from/to; newest first; `summary { count, refunded, byMethod }`
+  over the whole filter. `?storeId=` on `/returns` is checked like a path store.
+- `status=voided` on the sale lists already worked (4c-2); `sale.voided` is now filled.
+
+### How it is built
+- Returns and voids share one write path (`writeCreditNote` in saleReturn.service.ts): number,
+  restock, shift figures, customer spend, loyalty, the sale's running figures, the credit note.
+  The drawer cap (`checkDrawer`) and the store/prefix load are shared too.
+- A void counts on the shift like a return (`transactionCount` +1, `totalRefunds` up,
+  `salesByMethod` down, expected cash down), so `netSales` is 0 for a voided sale.
+- Swagger: the preview notes are gone, and the stale "contract preview" notes on the Registers,
+  Till and Sales tags were removed.
+
+No new indexes or migrations (4d-1 added the SaleReturn indexes).
+
+Testing (1788 pass): `saleVoidsAndLists.test.ts` (10: void with approval and every figure, the
+own-cashier / break / returned / closed-shift rules, replay, drawer cap, loyalty and spend, the
+lists' visibility, filters, search, bad filters, access, `status=voided`). `phase4dContract.test.ts`
+expects no previews and a 401 on `/returns`.

@@ -1,7 +1,6 @@
 /**
  * Purpose: Swagger for Phase 4d sale returns, voids and till approvals.
- * 4d-1 (live): approvals, returns and reading one credit note back. 4d-2 (contract preview,
- * 404 until it ships): voids and the return lists.
+ * 4d-1: approvals, returns and reading one credit note back. 4d-2: voids and the return lists.
  */
 import { registry, z } from "../config/openapi.registry";
 import {
@@ -25,9 +24,6 @@ import { IDEMPOTENCY, idempotency409, REPLAY_HEADERS } from "./stock.openapi";
 const security = [{ tenantBearerAuth: [] }];
 const tags = ["Sale Returns"];
 const storeBase = `${API}/stores/{storeId}`;
-
-export const RETURN_PREVIEW =
-  "**Contract preview (Phase 4d-2):** documented for frontend sign-off; the route answers 404 until voids and the return lists ship.";
 
 const storeIdParam = z.object({
   storeId: z.string().openapi({ description: "Store ID (24-char hex ObjectId).", example: "665f1c2e8a4b3c0012ab3400" }),
@@ -235,8 +231,6 @@ registry.registerPath({
   tags,
   summary: "Void a sale (credit note for the whole sale)",
   description: [
-    RETURN_PREVIEW,
-    "",
     "**Who:** the sale's own cashier on the sale's **own shift, while it is open** (decision 3), plus `sale:void`, or a manager's `approvalToken` for `sale:void`. After the shift closes, use a return.",
     "",
     "**What:** cancels the whole sale: every line fully back, all stock back at the store, every payment refunded by its own method and amount (cash includes its rounding), all loyalty reversed. Only before any return (`409 SALE_HAS_RETURNS`). No `refunds` or `lines` are sent.",
@@ -292,7 +286,7 @@ registry.registerPath({
   path: `${storeBase}/returns`,
   tags,
   summary: "List a store's returns and voids",
-  description: [RETURN_PREVIEW, "", WHO_READ, "", "Newest first, with `summary` (count, refunded, by method) over the whole filter."].join("\n"),
+  description: [WHO_READ, "", "Newest first, with `summary` (count, refunded, by method) over the whole filter."].join("\n"),
   security,
   request: { params: storeIdParam, query: listSaleReturnsQuerySchema },
   responses: {
@@ -328,8 +322,6 @@ registry.registerPath({
   tags,
   summary: "List returns and voids across stores",
   description: [
-    RETURN_PREVIEW,
-    "",
     WHO_READ,
     "",
     "**Across stores:** every store the caller can access, visibility per store as for `GET /sales`. A `storeId` the caller cannot access is `403`.",
