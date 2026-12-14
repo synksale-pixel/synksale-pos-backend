@@ -24,6 +24,7 @@ import {
   recordCashMovement,
   listStoreCashMovements,
   listOrganizationCashMovements,
+  listStoreCashiers,
 } from "../services/shift.service";
 import { sendIdempotent } from "./stock.controller";
 
@@ -126,4 +127,9 @@ export const movementsForOrganization = asyncHandler(async (req: Request, res: R
     storeId: queryString(req.query.storeId),
   });
   res.status(200).json(new ApiResponse(200, result, "Cash movements fetched successfully."));
+});
+
+export const cashiersForStore = asyncHandler(async (req: Request, res: Response) => {
+  const result = await listStoreCashiers(actorOf(req), storeIdOf(req));
+  res.status(200).json(new ApiResponse(200, result, "Cashiers fetched successfully."));
 });

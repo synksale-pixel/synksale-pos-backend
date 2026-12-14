@@ -185,6 +185,8 @@ registry.registerPath({
     "**Who:** `sale:read` at the store, or the cashier whose shift it was.",
     "",
     "The saved receipt exactly as it was: prices, VAT, the customer and store details, and the loyalty snapshot (the balance right after the sale). Nothing is recalculated.",
+    "",
+    "`voidable` (4d-3) says whether to show the Void button for this caller: the same checks `POST .../void` makes, except the permission.",
   ].join("\n"),
   security,
   request: { params: saleParams },

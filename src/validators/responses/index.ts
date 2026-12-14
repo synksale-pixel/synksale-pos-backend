@@ -2515,6 +2515,11 @@ export const SaleSummarySchema = z
 export const SaleSchema = z
   .object({
     ...saleCore,
+    voidable: z.boolean().openapi({
+      description:
+        "Whether the caller can void this sale now: it is `completed` with no returns, the caller is its cashier, and its shift is still open (a break counts as open). The caller may still need a manager's approval for `sale:void`. Always true on the checkout response. (4d-3)",
+      example: true,
+    }),
     seller: SaleSellerSchema,
     lines: z.array(SaleLineSchema),
     negativeStock: z.array(NegativeStockSchema).openapi({
@@ -2689,6 +2694,12 @@ export const SaleReturnListSummarySchema = z
     byMethod: z
       .object({ cash: money("4.300"), card: money("8.000"), wallet: money("0.000"), bank_transfer: money("0.000") })
       .openapi({ description: "Money given back by method; every method present." }),
+    byKind: z
+      .object({
+        return: z.object({ count: z.number().int().openapi({ example: 2 }), refunded: money("8.000") }),
+        void: z.object({ count: z.number().int().openapi({ example: 1 }), refunded: money("4.300") }),
+      })
+      .openapi({ description: "The same figures split into returns and voids; both kinds always present. (4d-3)" }),
   })
   .openapi("SaleReturnListSummary");
 
@@ -2699,3 +2710,16 @@ export const SaleReturnListDataSchema = z
     pagination: PaginationSchema,
   })
   .openapi("SaleReturnListData");
+
+export const StoreCashierListDataSchema = z
+  .object({
+    cashiers: z
+      .array(
+        z.object({
+          id: z.string().openapi({ example: "665f1c2e8a4b3c0012ab1100" }),
+          name: z.string().openapi({ description: "As on their latest shift at this store.", example: "Fatima Al-Sayed" }),
+        })
+      )
+      .openapi({ description: "A–Z by name." }),
+  })
+  .openapi("StoreCashierListData");

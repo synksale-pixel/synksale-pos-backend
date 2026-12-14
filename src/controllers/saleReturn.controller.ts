@@ -55,6 +55,8 @@ const listQuery = (req: Request) => ({
   reason: queryString(req.query.reason),
   refundMethod: queryString(req.query.refundMethod),
   q: queryString(req.query.q),
+  minAmount: queryString(req.query.minAmount),
+  maxAmount: queryString(req.query.maxAmount),
   from: queryString(req.query.from),
   to: queryString(req.query.to),
   page: queryNumber(req.query.page),

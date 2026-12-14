@@ -755,6 +755,8 @@ export interface ListSaleReturnsQuery {
   reason?: string;
   refundMethod?: string;
   q?: string;
+  minAmount?: string;
+  maxAmount?: string;
   from?: string;
   to?: string;
   page?: number;
@@ -766,7 +768,7 @@ const HEX_ID = /^[0-9a-fA-F]{24}$/;
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Validates the filters into a Mongo filter (without the store / visibility part). */
-function returnFilters(query: ListSaleReturnsQuery, seesAll: boolean) {
+function returnFilters(query: ListSaleReturnsQuery, seesAll: boolean, decimals: number) {
   const filter: Record<string, unknown> = {};
   const oneOf = (field: keyof ListSaleReturnsQuery, path: string, allowed: readonly string[]) => {
     const value = query[field];
@@ -785,6 +787,17 @@ function returnFilters(query: ListSaleReturnsQuery, seesAll: boolean) {
     if (field === "cashierId" && !seesAll) continue;
     filter[field] = oid(value.toLowerCase());
   }
+  // On amountRefunded (4d-3), inclusive at both ends, like the sale lists' amountDue.
+  const amount: Record<string, number> = {};
+  for (const [field, op] of [["minAmount", "$gte"], ["maxAmount", "$lte"]] as const) {
+    const value = query[field];
+    if (value === undefined) continue;
+    amount[op] = parseMoney(value, decimals, field);
+  }
+  if (amount.$gte !== undefined && amount.$lte !== undefined && amount.$gte > amount.$lte) {
+    throw invalid("maxAmount", "maxAmount must not be less than minAmount.");
+  }
+  if (Object.keys(amount).length) filter["totals.amountRefundedMinor"] = amount;
   const date: Record<string, string> = {};
   for (const [field, op] of [["from", "$gte"], ["to", "$lte"]] as const) {
     const value = query[field];
@@ -812,6 +825,7 @@ function returnFilters(query: ListSaleReturnsQuery, seesAll: boolean) {
 interface ReturnSummaryRow {
   totals: { count: number; refundedMinor: number }[];
   methods: { _id: string; amountMinor: number }[];
+  kinds: { _id: ReturnKind; count: number; refundedMinor: number }[];
 }
 
 /** Figures for every document the filter matches, not one page. */
@@ -824,15 +838,21 @@ async function summaryOfReturns(filter: Record<string, unknown>, decimals: numbe
       $facet: {
         totals: [{ $group: { _id: null, count: { $sum: 1 }, refundedMinor: { $sum: "$totals.amountRefundedMinor" } } }],
         methods: [{ $unwind: "$refunds" }, { $group: { _id: "$refunds.method", amountMinor: { $sum: "$refunds.amountMinor" } } }],
+        kinds: [{ $group: { _id: "$kind", count: { $sum: 1 }, refundedMinor: { $sum: "$totals.amountRefundedMinor" } } }],
       },
     },
   ]);
   const byMethodMinor = new Map((row?.methods ?? []).map((m) => [m._id, m.amountMinor]));
+  const byKind = new Map((row?.kinds ?? []).map((k) => [k._id, k]));
   const fmt = (minor: number) => formatMoney(minor, decimals);
   return {
     count: row?.totals[0]?.count ?? 0,
     refunded: fmt(row?.totals[0]?.refundedMinor ?? 0),
     byMethod: Object.fromEntries(SALE_PAYMENT_METHODS.map((method) => [method, fmt(byMethodMinor.get(method) ?? 0)])),
+    // Both kinds always present (4d-3), zero when the filter has none of one.
+    byKind: Object.fromEntries(
+      RETURN_KINDS.map((kind) => [kind, { count: byKind.get(kind)?.count ?? 0, refunded: fmt(byKind.get(kind)?.refundedMinor ?? 0) }])
+    ),
   };
 }
 
@@ -868,9 +888,10 @@ export async function listStoreReturns(actor: ShiftActor, storeId: string, query
   if (!seesAll && !(await can(actor, storeId, "sale:create"))) {
     throw forbidden(null, "Listing returns needs sale:create or sale:read at this store.");
   }
-  const filter: Record<string, unknown> = { ...returnFilters(query, seesAll), organizationId: actor.organizationId, storeId: oid(storeId) };
+  const decimals = await organizationDecimals(actor.organizationId);
+  const filter: Record<string, unknown> = { ...returnFilters(query, seesAll, decimals), organizationId: actor.organizationId, storeId: oid(storeId) };
   if (!seesAll) filter.cashierId = oid(actor.userId);
-  return pageOfReturns(filter, query, await organizationDecimals(actor.organizationId));
+  return pageOfReturns(filter, query, decimals);
 }
 
 /**
@@ -891,9 +912,9 @@ export async function listOrganizationReturns(actor: ShiftActor, query: ListSale
     if (visibility.length === 0) throw forbidden(null, "Listing returns needs sale:create or sale:read.");
   }
   // Filters AND with visibility, so they never widen it; q's own $or goes under $and.
-  const and: Record<string, unknown>[] = [returnFilters(query, true)];
+  const decimals = await organizationDecimals(actor.organizationId);
+  const and: Record<string, unknown>[] = [returnFilters(query, true, decimals)];
   if (visibility.length) and.push({ $or: visibility });
   const filter: Record<string, unknown> = { organizationId: actor.organizationId, $and: and };
-  const decimals = await organizationDecimals(actor.organizationId);
   return runOrganizationWide(() => pageOfReturns(filter, query, decimals));
 }

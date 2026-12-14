@@ -202,6 +202,14 @@ export const listSaleReturnsQuerySchema = z.object({
     description: "Case-insensitive, literal: the credit note number, the sale number, the customer's name or phone, or a line's item name or sku. First 100 characters.",
     example: "SEEF-26-R000045",
   }),
+  minAmount: z.string().optional().openapi({
+    description: "Documents whose `amountRefunded` is at least this (inclusive), at the currency's decimals. Errors: `INVALID_AMOUNT`, `TOO_MANY_DECIMALS`. (4d-3)",
+    example: "5.000",
+  }),
+  maxAmount: z.string().optional().openapi({
+    description: "Documents whose `amountRefunded` is at most this (inclusive). Less than `minAmount` is `400` on `maxAmount`. (4d-3)",
+    example: "50.000",
+  }),
   from: dateOnly("2026-12-01", "Processed on or after this date (the store's local day)."),
   to: dateOnly("2026-12-09", "Processed on or before this date (inclusive)."),
   page: z.number().int().optional().openapi({ description: "1-based page number (default 1).", example: 1 }),

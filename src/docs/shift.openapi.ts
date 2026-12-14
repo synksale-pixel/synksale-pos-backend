@@ -22,6 +22,7 @@ import {
   CurrentShiftDataSchema,
   ShiftDataSchema,
   ShiftListDataSchema,
+  StoreCashierListDataSchema,
   successEnvelope,
 } from "../validators/responses";
 import { API, errorResponse, json, server500, TENANT_AUTH_401, validation400 } from "./common";
@@ -500,6 +501,29 @@ registry.registerPath({
     400: validation400,
     401: TENANT_AUTH_401,
     403: store403,
+    500: server500,
+  },
+});
+
+// ---------- Cashiers (4d-3) ----------
+
+registry.registerPath({
+  method: "get",
+  path: `${API}/stores/{storeId}/cashiers`,
+  tags,
+  summary: "List a store's cashiers (for list filters)",
+  description: [
+    "**Who:** `sale:read` at the store. `user:read` is not needed.",
+    "",
+    "Everyone who has worked a shift at this store, with the name from their latest shift, A–Z. Every sale and return is on a shift, so this covers every `cashierId` the sale, return and shift lists can match, people who have left included. Not paged.",
+  ].join("\n"),
+  security,
+  request: { params: storeIdParam },
+  responses: {
+    200: { description: "The cashiers.", content: json(successEnvelope("StoreCashierListResponse", StoreCashierListDataSchema, "Cashiers fetched successfully.")) },
+    400: validation400,
+    401: TENANT_AUTH_401,
+    403: errorResponse("No access to the store, or no `sale:read` there.", "Access Denied: insufficient permissions.", 403),
     500: server500,
   },
 });
