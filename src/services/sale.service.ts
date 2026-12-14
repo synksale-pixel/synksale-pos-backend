@@ -194,10 +194,16 @@ function coreView(sale: ISale & { _id: ObjectId }, storeName: string) {
  * The full receipt. `returnable` is each product's `inventory.returnable` now (by product id);
  * a product not in it counts as returnable.
  */
-export function saleView(sale: ISale & { _id: ObjectId }, storeName: string, returnable: Map<string, boolean> = new Map()) {
+export function saleView(
+  sale: ISale & { _id: ObjectId },
+  storeName: string,
+  returnable: Map<string, boolean> = new Map(),
+  voidable = false
+) {
   const { decimals } = sale.currency;
   return {
     ...coreView(sale, storeName),
+    voidable,
     seller: {
       legalName: sale.seller.legalName,
       legalNameAr: sale.seller.legalNameAr ?? null,
@@ -722,12 +728,27 @@ export async function createSale(actor: ShiftActor, storeId: string, input: Crea
     `Sale ${number}: total ${math.totalMinor} lines=${lines.length} shift=${shift._id} store=${storeId} org=${organizationId} by user=${actor.userId}`
   );
   const returnable = new Map(resolved.map((line) => [String(line.product._id), line.product.inventory?.returnable !== false]));
-  return { sale: saleView(sale.toObject() as ISale & { _id: ObjectId }, store.name, returnable) };
+  // Just rung up by this cashier on their own open shift, with no returns: voidable.
+  return { sale: saleView(sale.toObject() as ISale & { _id: ObjectId }, store.name, returnable, true) };
 }
 
 // ==========================================
 // Reads
 // ==========================================
+
+/**
+ * Whether the caller can void this sale now (4d-3): the checks POST .../void makes, except the
+ * permission, which a manager's approval stands in for. A shift on a break still counts as open:
+ * the void goes through once the break ends.
+ */
+async function isVoidable(actor: ShiftActor, sale: SaleDocument) {
+  if (sale.status !== "completed" || (sale.returns ?? []).length > 0) return false;
+  if (String(sale.cashierId) !== actor.userId) return false;
+  const shift = await Shift.findOne({ _id: sale.shiftId, organizationId: actor.organizationId, storeId: sale.storeId })
+    .select("isOpen")
+    .lean<{ isOpen: boolean }>();
+  return Boolean(shift?.isOpen);
+}
 
 /** One sale (reprint): `sale:read` at the store, or the cashier whose shift it was. */
 export async function getSale(actor: ShiftActor, storeId: string, saleId: string) {
@@ -743,7 +764,7 @@ export async function getSale(actor: ShiftActor, storeId: string, saleId: string
     .select("inventory")
     .lean<{ _id: ObjectId; inventory?: { returnable?: boolean } }[]>();
   const returnable = new Map(products.map((p) => [String(p._id), p.inventory?.returnable !== false]));
-  return { sale: saleView(sale.toObject() as ISale & { _id: ObjectId }, store?.name ?? "", returnable) };
+  return { sale: saleView(sale.toObject() as ISale & { _id: ObjectId }, store?.name ?? "", returnable, await isVoidable(actor, sale)) };
 }
 
 // ==========================================

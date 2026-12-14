@@ -1013,3 +1013,24 @@ export async function listOrganizationCashMovements(
   if (and.length) filter.$and = and;
   return runOrganizationWide(() => pageOfMovements(actor, filter, query));
 }
+
+// ==========================================
+// Cashiers (4d-3)
+// ==========================================
+
+/**
+ * Everyone who has worked a shift at this store, for the cashier filter on the sale, return and
+ * shift lists: id and the name from their latest shift, A–Z. Every sale and return is on a shift,
+ * so this covers every `cashierId` those lists can match, people who have left included. Needs
+ * only `sale:read` at the store (the route checks it), not `user:read`.
+ */
+export async function listStoreCashiers(actor: ShiftActor, storeId: string) {
+  const rows = await Shift.aggregate<{ _id: mongoose.Types.ObjectId; name: string }>([
+    { $match: { organizationId: new mongoose.Types.ObjectId(actor.organizationId), storeId: new mongoose.Types.ObjectId(storeId) } },
+    { $sort: { openedAt: -1 } },
+    { $group: { _id: "$cashierId", name: { $first: "$cashierName" } } },
+  ]);
+  const cashiers = rows.map((row) => ({ id: String(row._id), name: row.name }));
+  cashiers.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.id.localeCompare(b.id));
+  return { cashiers };
+}

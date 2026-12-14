@@ -3,6 +3,8 @@
  * sale:void or a manager's approval; every line, payment, stock unit and loyalty point back; the
  * shift's, the sale's and the customer's figures; Idempotency-Key replay) and the return lists
  * (visibility, filters, search, summary, across stores), plus the sale list's status=voided.
+ * 4d-3: `voidable` on the sale, the return lists' amount filter and summary.byKind, and the store's
+ * cashier list.
  */
 import mongoose from "mongoose";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -316,7 +318,7 @@ describe("return lists", () => {
         approvalToken: await tokenFor("sale:refund"),
       })
     ).saleReturn.id;
-    const saleB = await sellOk(manager, { shiftId: managerShift, lines: [coffeeLine(1)], payments: [cash("2.750")] });
+    const saleB = await sellOk(manager, { shiftId: managerShift, lines: [coffeeLine(2)], payments: [cash("5.500")] });
     voidId = (await voidIt(manager, saleB.id, { reason: "customer_cancelled" })).body.data.saleReturn.id;
   });
 
@@ -326,7 +328,17 @@ describe("return lists", () => {
     expect(all.body.data.saleReturns.map((r: { id: string }) => r.id)).toEqual([voidId, returnId]);
     expect(all.body.data.saleReturns[1]).toMatchObject({ kind: "return", lineCount: 1, itemCount: 1, totals: { amountRefunded: "2.750" } });
     expect(all.body.data.saleReturns[1].lines).toBeUndefined();
-    expect(all.body.data.summary).toEqual({ count: 2, refunded: "5.500", byMethod: { cash: "2.750", card: "2.750", wallet: "0.000", bank_transfer: "0.000" } });
+    expect(all.body.data.summary).toEqual({
+      count: 2,
+      refunded: "8.250",
+      byMethod: { cash: "5.500", card: "2.750", wallet: "0.000", bank_transfer: "0.000" },
+      byKind: { return: { count: 1, refunded: "2.750" }, void: { count: 1, refunded: "5.500" } },
+    });
+    // byKind follows the filter, and both kinds are always present.
+    expect((await listStore(manager, "?kind=void")).body.data.summary.byKind).toEqual({
+      return: { count: 0, refunded: "0.000" },
+      void: { count: 1, refunded: "5.500" },
+    });
     expect(all.body.data.pagination).toMatchObject({ total: 2 });
 
     const own = await listStore(cashier, `?cashierId=${manager.id}`);
@@ -358,8 +370,30 @@ describe("return lists", () => {
     expect(await ids(`?from=${today}&to=${today}`)).toHaveLength(2);
     expect(await ids("?to=2000-01-01")).toEqual([]);
     expect(await ids("?limit=1&page=2")).toEqual([returnId]);
+    // On amountRefunded (2.750 return, 5.500 void), inclusive.
+    expect(await ids("?minAmount=2.750")).toEqual([voidId, returnId]);
+    expect(await ids("?minAmount=2.751")).toEqual([voidId]);
+    expect(await ids("?maxAmount=2.75")).toEqual([returnId]);
+    expect(await ids("?minAmount=3&maxAmount=5.5")).toEqual([voidId]);
+    expect(await ids("?minAmount=6")).toEqual([]);
+    const across = await listAll(admin, "?maxAmount=3");
+    expect(across.body.data.saleReturns.map((r: { id: string }) => r.id)).toEqual([returnId]);
+    expect(across.body.data.summary).toMatchObject({ count: 1, refunded: "2.750" });
+    const decimals = await listStore(manager, "?minAmount=1.2345");
+    expect(decimals.status).toBe(400);
+    expect(decimals.body.errors[0]).toMatchObject({ field: "minAmount", code: "TOO_MANY_DECIMALS" });
+    const reversed = await listStore(manager, "?minAmount=5&maxAmount=1");
+    expect(reversed.status).toBe(400);
+    expect(reversed.body.errors[0].field).toBe("maxAmount");
 
-    for (const [query, field] of [["?kind=nope", "kind"], ["?reason=x", "reason"], ["?refundMethod=upi", "refundMethod"], ["?saleId=123", "saleId"], ["?from=1-1-2026", "from"]]) {
+    for (const [query, field] of [
+      ["?kind=nope", "kind"],
+      ["?reason=x", "reason"],
+      ["?refundMethod=upi", "refundMethod"],
+      ["?saleId=123", "saleId"],
+      ["?from=1-1-2026", "from"],
+      ["?maxAmount=abc", "maxAmount"],
+    ]) {
       const res = await listStore(manager, query);
       expect(res.status).toBe(400);
       expect(res.body.errors[0].field).toBe(field);
@@ -378,5 +412,77 @@ describe("return lists", () => {
     expect(res.status).toBe(200);
     expect(res.body.data.sales).toHaveLength(1);
     expect(res.body.data.sales[0]).toMatchObject({ status: "voided", voided: { returnId: voidId, reason: "customer_cancelled" } });
+  });
+});
+
+describe("voidable on the sale (4d-3)", () => {
+  const voidable = async (p: Person, id: string) => {
+    const res = await request.get(`/api/v1/stores/${storeId}/sales/${id}`).set(auth(p.token));
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res.body.data.sale.voidable as boolean;
+  };
+
+  it("matches what POST .../void would accept, apart from the permission", async () => {
+    const sale = await sellOk(cashier, { shiftId: cashierShift, lines: [coffeeLine(2)], payments: [cash("5.500")] });
+    expect(sale.voidable).toBe(true); // the checkout response
+    expect(await voidable(cashier, sale.id)).toBe(true); // a cashier without sale:void: an approval stands in
+    expect(await voidable(manager, sale.id)).toBe(false); // not the manager's own sale
+
+    // A break still counts as open.
+    await post(cashier.token, `/api/v1/stores/${storeId}/shifts/${cashierShift}/breaks`, { type: "prayer" });
+    expect(await voidable(cashier, sale.id)).toBe(true);
+    await request.post(`/api/v1/stores/${storeId}/shifts/${cashierShift}/breaks/end`).set(auth(cashier.token));
+
+    // After a return.
+    await giveBackOk(manager, sale.id, { shiftId: managerShift, lines: [{ saleLineId: sale.lines[0].id, quantity: 1 }], reason: "defective" });
+    expect(await voidable(cashier, sale.id)).toBe(false);
+
+    // Voided.
+    const other = await sellOk(cashier, { shiftId: cashierShift, lines: [coffeeLine(1)], payments: [cash("2.750")] });
+    const third = await sellOk(cashier, { shiftId: cashierShift, lines: [coffeeLine(1)], payments: [cash("2.750")] });
+    expect((await voidIt(cashier, third.id, { reason: "cashier_error", approvalToken: await tokenFor("sale:void") })).status).toBe(201);
+    expect(await voidable(cashier, third.id)).toBe(false);
+
+    // After the shift closes.
+    expect(await voidable(cashier, other.id)).toBe(true);
+    const closed = await request.post(`/api/v1/stores/${storeId}/shifts/${cashierShift}/close`).set(auth(cashier.token)).send({ countedCash: "52.750" });
+    expect(closed.status, JSON.stringify(closed.body)).toBe(200);
+    expect(await voidable(cashier, other.id)).toBe(false);
+  });
+});
+
+describe("store cashiers (4d-3)", () => {
+  const cashiers = (p: Person, store = storeId) => request.get(`/api/v1/stores/${store}/cashiers`).set(auth(p.token));
+
+  it("names everyone who has worked a shift at the store, for sale:read without user:read", async () => {
+    const roles = await Role.find({ organizationId: orgId });
+    const accountantRole = roles.find((r) => r.slug === "accountant")!;
+    expect(accountantRole.permissions).toContain("sale:read");
+    expect(accountantRole.permissions).not.toContain("user:read");
+    const accountant = await person(orgId, "noor@alnoor.test", "Noor", { storeAccess: [{ storeId, roleId: accountantRole._id }] });
+
+    // The name comes from the latest shift.
+    await Shift.updateOne({ _id: cashierShift }, { $set: { cashierName: "Ahmed Khalid" } });
+
+    const res = await cashiers(accountant);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.data.cashiers).toEqual([
+      { id: cashier.id, name: "Ahmed Khalid" },
+      { id: manager.id, name: "Maryam Ali" },
+    ]);
+    // The owner never worked a shift here.
+    expect((await cashiers(admin)).body.data.cashiers.map((c: { id: string }) => c.id)).not.toContain(admin.id);
+
+    // Another store's shifts are not listed.
+    const otherStore = (await post(admin.token, "/api/v1/stores", storeBody("RIFA"))).store._id;
+    const empty = await cashiers(admin, otherStore);
+    expect(empty.status).toBe(200);
+    expect(empty.body.data.cashiers).toEqual([]);
+  });
+
+  it("needs sale:read at the store", async () => {
+    expect((await cashiers(cashier)).status).toBe(403);
+    const outsider = await person(orgId, "nobody@alnoor.test", "Nobody", {});
+    expect((await cashiers(outsider)).status).toBe(403);
   });
 });

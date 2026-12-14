@@ -6,6 +6,8 @@
  *   service.
  * - shiftRouter, mounted at /shifts: the caller's running shift, and the list across stores
  *   (an optional ?storeId= is verified by scopeToStore like a path store).
+ * - storeCashierRouter, mounted at /stores/:storeId/cashiers (4d-3): GET / names everyone who has
+ *   worked a shift there, for list filters; `sale:read` at the store, not `user:read`.
  * - storeCashMovementRouter (/stores/:storeId/cash-movements) and cashMovementRouter
  *   (/cash-movements): the Movements tab, per store and across stores. Recording a movement is
  *   on the shift (POST .../shifts/:shiftId/cash-movements, with an Idempotency-Key header).
@@ -44,6 +46,7 @@ import {
   cashMovement,
   movementsForStore,
   movementsForOrganization,
+  cashiersForStore,
 } from "../../controllers/shift.controller";
 
 // mergeParams: the :storeId of the mount path is what scopeToStore reads.
@@ -96,3 +99,9 @@ cashMovementRouter.get(
   authorizeAnyScope("sale:create", "shift:read"),
   movementsForOrganization
 );
+
+export const storeCashierRouter = Router({ mergeParams: true });
+
+storeCashierRouter.use(authenticate);
+
+storeCashierRouter.get("/", scopeToStoreAllowInactive, authorize("sale:read"), cashiersForStore);

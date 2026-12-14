@@ -3132,3 +3132,33 @@ Testing (1788 pass): `saleVoidsAndLists.test.ts` (10: void with approval and eve
 own-cashier / break / returned / closed-shift rules, replay, drawer cap, loyalty and spend, the
 lists' visibility, filters, search, bad filters, access, `status=voided`). `phase4dContract.test.ts`
 expects no previews and a 401 on `/returns`.
+
+## ↩️ Sales — Phase 4d-3 return list and void additions (2026-12-14)
+
+Frontend asks from their 12-Dec update (after binding 4d-2). All four accepted.
+
+### Implemented
+- `minAmount` / `maxAmount` on `GET /stores/:storeId/returns` and `GET /returns`, on
+  `totals.amountRefunded`, inclusive, with the same errors as the sale lists (`INVALID_AMOUNT`,
+  `TOO_MANY_DECIMALS`, `maxAmount` less than `minAmount` is `400` on `maxAmount`).
+- `summary.byKind { return: { count, refunded }, void: { count, refunded } }` on both return
+  lists, over the whole filter; both kinds always present.
+- `voidable` on the full sale (GET one, and always `true` on the checkout response): `completed`,
+  no returns, the caller is the sale's cashier, its shift still open (a break counts as open). The
+  permission is left out because a manager's approval can stand in for it.
+- `GET /stores/:storeId/cashiers` → `{ cashiers: [{ id, name }] }`, A–Z: everyone who has worked a
+  shift at the store, name from their latest shift. Needs `sale:read` at the store, not
+  `user:read` (the seeded accountant role has `sale:read` without `user:read`). Built from shifts
+  because every sale and return sits on one, so it covers every `cashierId` the lists can match,
+  people who have left included.
+
+### Answer for the frontend
+- "Void last sale" right after checkout cannot race: the checkout writes the number, sale, stock,
+  shift and customer totals and loyalty rows in one transaction before it answers `201`. Show the
+  button only after the `201`, using its sale id.
+
+No new indexes or migrations (the cashier list uses the `{ organizationId, storeId, openedAt }`
+shift index).
+
+Testing (1791 pass): `saleVoidsAndLists.test.ts` (12: amount filters, byKind, `voidable` through
+every state, the cashier list for an accountant and its 403s).

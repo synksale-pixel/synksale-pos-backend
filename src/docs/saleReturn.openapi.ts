@@ -286,7 +286,7 @@ registry.registerPath({
   path: `${storeBase}/returns`,
   tags,
   summary: "List a store's returns and voids",
-  description: [WHO_READ, "", "Newest first, with `summary` (count, refunded, by method) over the whole filter."].join("\n"),
+  description: [WHO_READ, "", "Newest first, with `summary` (count, refunded, by method, by kind) over the whole filter."].join("\n"),
   security,
   request: { params: storeIdParam, query: listSaleReturnsQuerySchema },
   responses: {
