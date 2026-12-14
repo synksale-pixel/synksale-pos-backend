@@ -3162,3 +3162,53 @@ shift index).
 
 Testing (1791 pass): `saleVoidsAndLists.test.ts` (12: amount filters, byKind, `voidable` through
 every state, the cashier list for an accountant and its 403s).
+
+## 🧾 Shifts — shift close report contract (2026-12-14)
+
+Documents the shift close report for frontend sign-off (handbook Notes → "3. Shift Close Report").
+The routes are contract previews and answer 404 until implemented. The frontend has the close
+screen, PDF and sharing ready.
+
+### Changed from the handbook plan
+The handbook was written before checkout: the till was to post its own totals. Now every figure is
+on the server, so **there is no till POST**. The server builds the report when the shift closes
+(the cashier's close or a manager's force close), in the same transaction, and the closed shift's
+`reportId` points at it. That also removes the "till offline, send later" case.
+
+### Endpoints
+- `GET /stores/:storeId/shifts/:shiftId/report`: the close screen. The shift's own cashier
+  (`storeAlerts: null`, no store lines in `text`) or `shift:read` at the store. `409
+  SHIFT_NOT_CLOSED` while running, `404 SHIFT_REPORT_NOT_FOUND` for shifts closed before reports.
+- `GET /stores/:storeId/shift-reports`, `GET /shift-reports` (`?storeId`): `shift:read`. Filters
+  registerId, cashierId, varianceStatus, unread, from/to; newest closed first; `unreadCount`.
+- `GET /stores/:storeId/shift-reports/:reportId`; `POST .../:reportId/read`;
+  `POST /shift-reports/read-all` (`?storeId`).
+
+### The report
+`sales` (count, total, averageBill, discounts, tax, byMethod), `refunds` (count, total, returns,
+voids, byMethod), `netSales`, `netByMethod`, `cash` (the drawer at close), `topItems` (5),
+`comparison`, `storeAlerts` (outOfStock, belowReorderPoint, latePurchaseOrders; count + up to 10
+items each), `text` (title, shift lines, store lines), `sequence` ("Shift 2"), `read`.
+
+### Defaults for the frontend to confirm
+1. Server-built on close; no till POST.
+2. Recipients: everyone with `shift:read` at the store (org admins, store managers, accountants by
+   default), each with their own read/unread. Not org admins only.
+3. Snapshot: never changes after the close; a later return does not rewrite it.
+4. `sales` counts the shift's own sales (voided ones included, like `totalSales`); `refunds` counts
+   what was processed on the shift, whatever shift the sale was on.
+5. Comparison: same register, same weekday a week earlier, the closed shift that opened nearest the
+   same time of day within 2 hours; compares net sales; null when none.
+6. `sequence`: the shift's place among the store's shifts that opened that day.
+7. Store alerts: tracked, active items at or below zero; above zero but at or below
+   `reorderPoint`; issued / partially received POs of this store past `expectedDate`. Taken at
+   close; hidden from a cashier without `shift:read`.
+8. `text` is English only, times in the store's timezone; the frontend may build its own screen
+   from the figures and use `text` for sharing.
+9. In-app only in v1. Email (provider still to choose: Resend, Amazon SES or SMTP) and WhatsApp
+   come later with the organization's on/off and cash-threshold settings.
+10. Shifts closed before release have no report (no backfill, since the store alerts at that time
+   cannot be rebuilt).
+11. Reading a report never marks it read; the frontend calls `/read`.
+
+Testing: `shiftReportContract.test.ts` (paths, schemas, preview, 404, list query).

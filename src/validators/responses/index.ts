@@ -2200,6 +2200,9 @@ const shiftCore = {
   closedAt: isoDate("2026-12-01T13:00:00.000Z").nullable(),
   closedBy: PersonRefSchema.nullable().openapi({ description: "Who closed it. Differs from `cashier` on a force close by a manager." }),
   forceClosed: z.boolean().openapi({ description: "Closed by someone other than the cashier.", example: false }),
+  reportId: objectId("665f1c2e8a4b3c0012ab7100").nullable().openapi({
+    description: "The shift close report (GET .../shifts/{shiftId}/report). null while the shift runs, and for shifts closed before reports existed. (Contract preview: present once shift reports ship.)",
+  }),
   breaks: z.array(ShiftBreakSchema).openapi({ description: "Oldest first. At most one is running (the shift is then `on_break`)." }),
   totalBreakMinutes: z.number().int().openapi({ example: 42 }),
   netWorkMinutes: z.number().int().openapi({ description: "From open to close (or now) minus breaks.", example: 438 }),
@@ -2723,3 +2726,202 @@ export const StoreCashierListDataSchema = z
       .openapi({ description: "A–Z by name." }),
   })
   .openapi("StoreCashierListData");
+
+// ---------- Shift close reports (contract preview) ----------
+
+const ShiftReportMethodsSchema = z
+  .object({ cash: money("21.400"), card: money("15.850"), wallet: money("11.000"), bank_transfer: money("0.000") })
+  .openapi("ShiftReportMethods", { description: "Every method present (`wallet` is labelled UPI in India)." });
+
+const ShiftReportSalesSchema = z
+  .object({
+    count: z.number().int().openapi({ description: "Sales (bills) rung on this shift, voided ones included.", example: 112 }),
+    total: money("48.250", "Sum of the sales' `total` (VAT included): the shift's `totalSales`."),
+    averageBill: money("0.431", "total ÷ count, rounded to the currency. \"0.000\" with no sales."),
+    discounts: money("1.200", "Line and cart discounts given on these sales."),
+    tax: money("4.386", "VAT on these sales."),
+    byMethod: ShiftReportMethodsSchema.openapi({ description: "Taken per method by these sales, before refunds (cash after rounding, net of change)." }),
+  })
+  .openapi("ShiftReportSales");
+
+const ShiftReportRefundKindSchema = z.object({
+  count: z.number().int().openapi({ example: 2 }),
+  total: money("1.180"),
+});
+
+const ShiftReportRefundsSchema = z
+  .object({
+    count: z.number().int().openapi({ description: "Returns and voids processed on this shift (of any shift's sales).", example: 3 }),
+    total: money("1.700", "Sum of their `amountRefunded`: the shift's `totalRefunds`."),
+    returns: ShiftReportRefundKindSchema,
+    voids: ShiftReportRefundKindSchema,
+    byMethod: ShiftReportMethodsSchema.openapi({ description: "Money given back per method." }),
+  })
+  .openapi("ShiftReportRefunds");
+
+const ShiftReportCashSchema = z
+  .object({
+    opening: money("50.000"),
+    salesCash: money("21.400"),
+    refundsCash: money("0.500"),
+    payIns: money("0.000"),
+    payOuts: money("12.000"),
+    drops: money("0.000"),
+    expected: money("58.900", "opening + salesCash − refundsCash + payIns − payOuts − drops, at close."),
+    counted: money("58.550"),
+    variance: money("-0.350", "counted − expected, signed."),
+    varianceStatus: z.enum(["balanced", "over", "short"]).openapi({ example: "short" }),
+    tolerance: money("0.500", "The store's tolerance at close."),
+  })
+  .openapi("ShiftReportCash", { description: "The drawer at close, exactly as the shift recorded it. Never hidden: the shift is closed." });
+
+const ShiftReportTopItemSchema = z
+  .object({
+    variantId: objectId("665f1c2e8a4b3c0012ab2100"),
+    productId: objectId("665f1c2e8a4b3c0012ab2000"),
+    name: z.string().openapi({ description: "As on the sale line.", example: "India Gate Basmati 5kg" }),
+    sku: z.string().nullable().openapi({ example: "IGB-5KG" }),
+    quantity: z.number().openapi({ description: "Sold on this shift's sales (before returns). Decimal for weighed units.", example: 31 }),
+    total: money("12.400", "Sum of those lines' `total`."),
+  })
+  .openapi("ShiftReportTopItem");
+
+const ShiftReportComparisonSchema = z
+  .object({
+    shiftId: objectId("665f1c2e8a4b3c0012ab4400"),
+    date: z.string().openapi({ example: "2026-11-19" }),
+    netSales: money("43.080", "That shift's net sales."),
+    change: money("4.320", "This shift's net sales − that shift's, signed."),
+    changePercent: z.number().nullable().openapi({ description: "change ÷ that shift's net sales × 100, one decimal. null when that shift sold nothing.", example: 10 }),
+  })
+  .openapi("ShiftReportComparison", {
+    description:
+      "The same register, the same weekday a week earlier (date − 7), the closed shift that opened nearest the same time of day within 2 hours. null when there is none.",
+  });
+
+const ShiftReportStockItemSchema = z
+  .object({
+    variantId: objectId("665f1c2e8a4b3c0012ab2100"),
+    name: z.string().openapi({ description: "Product name, with the variant's name when it has one.", example: "Surf Excel 1kg" }),
+    sku: z.string().nullable().openapi({ example: "SURF-1KG" }),
+    quantity: z.number().openapi({ description: "In stock at this store at close. Negative after an oversold item.", example: 0 }),
+    reorderPoint: z.number().nullable().openapi({ example: 6 }),
+  })
+  .openapi("ShiftReportStockItem");
+
+const ShiftReportLatePoSchema = z
+  .object({
+    id: objectId("665f1c2e8a4b3c0012ab6100"),
+    number: z.string().openapi({ example: "PO-0042" }),
+    vendor: PersonRefSchema.openapi({ example: { id: "665f1c2e8a4b3c0012ab6000", name: "Sharma Traders" } }),
+    expectedDate: z.string().openapi({ example: "2026-11-24" }),
+    daysLate: z.number().int().openapi({ description: "Days from `expectedDate` to the report's date.", example: 2 }),
+  })
+  .openapi("ShiftReportLatePurchaseOrder");
+
+const alertList = <T extends z.ZodTypeAny>(item: T, description: string) =>
+  z.object({
+    count: z.number().int().openapi({ description: "The full number, even when `items` is cut at 10.", example: 3 }),
+    items: z.array(item).openapi({ description }),
+  });
+
+const ShiftReportStoreAlertsSchema = z
+  .object({
+    outOfStock: alertList(ShiftReportStockItemSchema, "Tracked, active items at zero or below at this store; lowest first, at most 10."),
+    belowReorderPoint: alertList(
+      ShiftReportStockItemSchema,
+      "Tracked, active items above zero but at or below their `reorderPoint`; furthest below first, at most 10."
+    ),
+    latePurchaseOrders: alertList(
+      ShiftReportLatePoSchema,
+      "This store's issued or partially received purchase orders whose `expectedDate` is before the report's date; latest first, at most 10."
+    ),
+  })
+  .openapi("ShiftReportStoreAlerts", { description: "The store at the moment of the close." });
+
+const ShiftReportTextSchema = z
+  .object({
+    title: z.string().openapi({ example: "SynkSale · Bengaluru Central Store · Thu 26 Nov" }),
+    shift: z.array(z.string()).openapi({
+      example: [
+        "Shift 2 closed by Ravi · 2:00 PM – 10:05 PM",
+        "Sales ₹48,250 from 112 bills, up 12% on last Thursday's shift.",
+        "Cash ₹21,400 · Card ₹15,850 · UPI ₹11,000.",
+        "Cash counted ₹350 short of expected.",
+        "2 refunds, ₹1,180.",
+        "Top seller: India Gate Basmati 5kg (31 sold).",
+      ],
+    }),
+    store: z.array(z.string()).openapi({
+      description: "Empty without store alerts (and for a caller who does not see them).",
+      example: ["3 items ran out: Classmate Notebook, Surf Excel 1kg, Amul Butter 500g.", "PO-0042 from Sharma Traders is 2 days late."],
+    }),
+  })
+  .openapi("ShiftReportText", {
+    description:
+      "The fixed template, in English, filled from the figures: for sharing as text (and later email and WhatsApp). Times in the store's timezone, money in the organization's currency. A line is left out when there is nothing to say.",
+  });
+
+const shiftReportCore = {
+  id: objectId("665f1c2e8a4b3c0012ab7100"),
+  shiftId: objectId("665f1c2e8a4b3c0012ab4500"),
+  store: PersonRefSchema.openapi({ example: { id: "665f1c2e8a4b3c0012ab3400", name: "Bengaluru Central Store" } }),
+  register: PersonRefSchema.openapi({ example: { id: "665f1c2e8a4b3c0012ab4200", name: "Counter 2" } }),
+  cashier: PersonRefSchema.openapi({ description: "The shift's cashier, with the name as at open.", example: { id: "665f1c2e8a4b3c0012ab1100", name: "Ravi Kumar" } }),
+  closedBy: PersonRefSchema.openapi({ description: "Differs from `cashier` on a force close." }),
+  forceClosed: z.boolean().openapi({ example: false }),
+  date: z.string().openapi({ description: "The store's local date the shift opened (YYYY-MM-DD).", example: "2026-11-26" }),
+  sequence: z.number().int().openapi({ description: "The shift's place among the store's shifts that opened that day, by opening time (\"Shift 2\").", example: 2 }),
+  openedAt: isoDate("2026-11-26T08:30:00.000Z"),
+  closedAt: isoDate("2026-11-26T16:35:00.000Z"),
+  timezone: z.string().openapi({ description: "The store's timezone, for showing the times.", example: "Asia/Kolkata" }),
+  currency: z.object({ code: z.string().openapi({ example: "INR" }), decimals: z.number().int().openapi({ example: 2 }) }),
+  netSales: money("46.550", "sales.total − refunds.total: the shift's `netSales`."),
+  varianceStatus: z.enum(["balanced", "over", "short"]).openapi({ example: "short" }),
+  variance: money("-0.350"),
+  read: z.boolean().openapi({ description: "Whether the caller has marked it read. Always true for the shift's own cashier reading their report.", example: false }),
+  createdAt: isoDate("2026-11-26T16:35:00.000Z"),
+};
+
+export const ShiftReportSummarySchema = z
+  .object({
+    ...shiftReportCore,
+    salesCount: z.number().int().openapi({ example: 112 }),
+    totalSales: money("48.250"),
+    totalRefunds: money("1.700"),
+    alertCount: z.number().int().openapi({ description: "outOfStock + belowReorderPoint + latePurchaseOrders counts, for a badge.", example: 4 }),
+  })
+  .openapi("ShiftReportSummary", { description: "A report as listed. GET of one report has every figure." });
+
+export const ShiftReportSchema = z
+  .object({
+    ...shiftReportCore,
+    sales: ShiftReportSalesSchema,
+    refunds: ShiftReportRefundsSchema,
+    netByMethod: ShiftReportMethodsSchema.openapi({ description: "Per method after refunds: the shift's `salesByMethod`." }),
+    cash: ShiftReportCashSchema,
+    topItems: z.array(ShiftReportTopItemSchema).openapi({ description: "Up to 5, most sold first (by quantity, then total). Empty with no sales." }),
+    comparison: ShiftReportComparisonSchema.nullable(),
+    storeAlerts: ShiftReportStoreAlertsSchema.nullable().openapi({
+      description: "null for a caller without `shift:read` at the store (the shift's own cashier reading their report).",
+    }),
+    text: ShiftReportTextSchema,
+  })
+  .openapi("ShiftReport", { description: "One shift's close report. Built when the shift closes and never changed after." });
+
+export const ShiftReportDataSchema = z.object({ shiftReport: ShiftReportSchema }).openapi("ShiftReportData");
+
+export const ShiftReportListDataSchema = z
+  .object({
+    shiftReports: z.array(ShiftReportSummarySchema).openapi({ description: "Newest closed first." }),
+    unreadCount: z.number().int().openapi({
+      description: "Reports the caller has not read, in the same stores as the list (the other filters do not apply): for the badge.",
+      example: 3,
+    }),
+    pagination: PaginationSchema,
+  })
+  .openapi("ShiftReportListData");
+
+export const ShiftReportReadAllDataSchema = z
+  .object({ marked: z.number().int().openapi({ description: "How many reports were newly marked read.", example: 3 }) })
+  .openapi("ShiftReportReadAllData");
