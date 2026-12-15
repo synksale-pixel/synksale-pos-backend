@@ -37,6 +37,7 @@ import { logger } from "../config/logger.config";
 import { getOrganizationCurrency } from "./organization.service";
 import { getEffectivePermissions, storesWithPermission } from "./permission.service";
 import { nextDocumentNumber } from "./documentNumber.service";
+import { createShiftReport, prepareShiftReport } from "./shiftReportBuilder";
 import {
   CASH_MOVEMENT_REASONS,
   CASH_MOVEMENT_TYPES,
@@ -84,7 +85,7 @@ export const personName = (user: { firstName?: string; lastName?: string; email?
 
 const grants = (permissions: string[], permission: string) => permissions.includes("*") || permissions.includes(permission);
 
-async function can(actor: ShiftActor, storeId: string, permission: string) {
+export async function can(actor: ShiftActor, storeId: string, permission: string) {
   return grants(await actor.permissionsAt(storeId), permission);
 }
 
@@ -301,6 +302,7 @@ function shiftView(
     closedAt: shift.closedAt,
     closedBy: shift.closedById ? { id: shift.closedById, name: shift.closedByName } : null,
     forceClosed: shift.forceClosed,
+    reportId: shift.reportId ?? null,
     breaks,
     totalBreakMinutes,
     netWorkMinutes,
@@ -352,7 +354,7 @@ async function viewOne(actor: ShiftActor, shift: ShiftDocument) {
 // Lookups
 // ==========================================
 
-async function findShiftOrThrow(organizationId: string, storeId: string, shiftId: string) {
+export async function findShiftOrThrow(organizationId: string, storeId: string, shiftId: string) {
   if (!mongoose.isValidObjectId(shiftId)) throw ApiError.invalidField("shiftId", "shiftId must be a 24-character hex id.");
   const shift = await Shift.findOne({ _id: shiftId, organizationId, storeId });
   if (!shift) throw shiftNotFound();
@@ -364,7 +366,7 @@ async function runningShiftOf(organizationId: string, cashierId: string) {
   return runOrganizationWide(() => Shift.findOne({ organizationId, cashierId, isOpen: true }));
 }
 
-const isOwn = (actor: ShiftActor, shift: IShift) => String(shift.cashierId) === actor.userId;
+export const isOwn = (actor: ShiftActor, shift: Pick<IShift, "cashierId">) => String(shift.cashierId) === actor.userId;
 
 // ==========================================
 // Open
@@ -657,11 +659,13 @@ export async function closeShift(actor: ShiftActor, storeId: string, shiftId: st
 
   const [decimals, store] = await Promise.all([
     currencyDecimals(organizationId),
-    Store.findOne({ _id: storeId, organizationId }).select("cashSettings"),
+    Store.findOne({ _id: storeId, organizationId }).select("name timezone cashSettings"),
   ]);
+  if (!store) throw new ApiError(404, "Store not found.");
   const countedMinor = parseMoney(input.countedCash, decimals, "countedCash");
   const lines = parseCountLines(input.count, countedMinor, decimals, "count");
-  const toleranceMinor = store?.cashSettings?.toleranceMinor ?? 0;
+  const toleranceMinor = store.cashSettings?.toleranceMinor ?? 0;
+  const reportContext = await prepareShiftReport(shift, store);
 
   const now = new Date();
   let closed!: ShiftDocument;
@@ -688,6 +692,7 @@ export async function closeShift(actor: ShiftActor, storeId: string, shiftId: st
             closedById: actor.userId,
             closedByName: actor.name,
             forceClosed: !own,
+            reportId: reportContext.reportId,
             expectedAtCloseMinor: expectedMinor,
             countedMinor,
             varianceMinor,
@@ -721,6 +726,7 @@ export async function closeShift(actor: ShiftActor, storeId: string, shiftId: st
         { $set: { currentShiftId: null, lastClosingCashMinor: countedMinor } },
         { session }
       );
+      await createShiftReport(updated, reportContext, session);
       closed = updated;
     });
   } finally {

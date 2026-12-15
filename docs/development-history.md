@@ -3212,3 +3212,36 @@ items each), `text` (title, shift lines, store lines), `sequence` ("Shift 2"), `
 11. Reading a report never marks it read; the frontend calls `/read`.
 
 Testing: `shiftReportContract.test.ts` (paths, schemas, preview, 404, list query).
+
+## 🧾 Shifts — shift close report (2026-12-15)
+
+Implements the contract above with its 11 defaults. Built before the frontend's sign-off, so a
+default may still change.
+
+### Implemented
+- `ShiftReport` model: one per shift (unique index), a snapshot of figures, names and text; only
+  `readBy` changes afterwards. `Shift.reportId` points at it.
+- `closeShift` builds it. Before the transaction (`prepareShiftReport`): store alerts, the
+  week-earlier shift, `sequence`. Inside it (`createShiftReport`): the sums of the shift's sales and
+  returns, and the report itself. Sales and returns also write the shift, so one racing the close
+  makes it retry and the report always equals the closed shift.
+- The six routes of the contract. Text template in `shiftReportText.ts` (pure).
+
+### Clarified during the build
+- `refunds.total` is the credit notes' total before cash rounding, like the shift's `totalRefunds`,
+  so `netSales` matches the shift. `refunds.byMethod` is the money actually given back.
+- `outOfStock` lists only items the store has stocked at some point. Otherwise every catalog item a
+  branch does not carry would be reported as having run out.
+- `comparison.changePercent` is null when the earlier shift's net sales were zero or less.
+- Text: "No sales." for an empty shift; returns and voids are separate lines; at most 3 names or
+  purchase orders are spelled out, then "and N more".
+- A cashier who also holds `shift:read` has a real read state; `read` is always true only without it.
+
+### Index sync
+`scripts/syncIndexes.ts` did not list `SaleReturn` and `Approval`, so environments without autoIndex
+(production) never got their indexes: the unique credit-note number, the unique approval token and
+the approvals' expiry. Both are added, with `ShiftReport`.
+
+**On deploy: run `npm run migrate`** (creates the indexes; no data changes, no backfill).
+
+Testing (1806 pass): `shiftReports.test.ts` (10) and `shiftReportText.test.ts` (3).

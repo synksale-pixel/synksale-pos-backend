@@ -1,5 +1,5 @@
 /**
- * Purpose: Shift Close Report Validators (contract preview).
+ * Purpose: Shift Close Report Validators.
  *
  * When a shift closes (by its cashier, or force-closed by a manager) the server builds one report
  * for it in the same request, from its own data: the shift's sales, refunds and cash, the top

@@ -282,7 +282,7 @@ registry.registerPath({
     "",
     "A shift closed while `on_break` has its break ended at the same moment.",
     "",
-    "**Close report (Contract preview):** the close also builds the shift's report in the same transaction; the closed shift's `reportId` points at it (GET .../shifts/{shiftId}/report).",
+    "**Close report:** the close also builds the shift's report in the same transaction; the closed shift's `reportId` points at it (GET .../shifts/{shiftId}/report).",
     "",
     "No `Idempotency-Key`: a retried close gets `409 SHIFT_CLOSED`; reload the shift to show the result.",
     "",

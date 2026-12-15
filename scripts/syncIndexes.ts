@@ -51,6 +51,9 @@ import { Shift } from "../src/models/shift.model";
 import { CashMovement } from "../src/models/cashMovement.model";
 import { LoyaltyLedgerEntry } from "../src/models/loyaltyLedgerEntry.model";
 import { Sale } from "../src/models/sale.model";
+import { SaleReturn } from "../src/models/saleReturn.model";
+import { Approval } from "../src/models/approval.model";
+import { ShiftReport } from "../src/models/shiftReport.model";
 
 const MODELS: mongoose.Model<any>[] = [ // eslint-disable-line @typescript-eslint/no-explicit-any
   Organization,
@@ -81,6 +84,9 @@ const MODELS: mongoose.Model<any>[] = [ // eslint-disable-line @typescript-eslin
   CashMovement,
   LoyaltyLedgerEntry,
   Sale,
+  SaleReturn,
+  Approval,
+  ShiftReport,
 ];
 
 async function run() {
