@@ -2201,7 +2201,7 @@ const shiftCore = {
   closedBy: PersonRefSchema.nullable().openapi({ description: "Who closed it. Differs from `cashier` on a force close by a manager." }),
   forceClosed: z.boolean().openapi({ description: "Closed by someone other than the cashier.", example: false }),
   reportId: objectId("665f1c2e8a4b3c0012ab7100").nullable().openapi({
-    description: "The shift close report (GET .../shifts/{shiftId}/report). null while the shift runs, and for shifts closed before reports existed. (Contract preview: present once shift reports ship.)",
+    description: "The shift close report (GET .../shifts/{shiftId}/report). null while the shift runs, and for shifts closed before reports existed.",
   }),
   breaks: z.array(ShiftBreakSchema).openapi({ description: "Oldest first. At most one is running (the shift is then `on_break`)." }),
   totalBreakMinutes: z.number().int().openapi({ example: 42 }),
@@ -2727,7 +2727,7 @@ export const StoreCashierListDataSchema = z
   })
   .openapi("StoreCashierListData");
 
-// ---------- Shift close reports (contract preview) ----------
+// ---------- Shift close reports ----------
 
 const ShiftReportMethodsSchema = z
   .object({ cash: money("21.400"), card: money("15.850"), wallet: money("11.000"), bank_transfer: money("0.000") })
@@ -2752,7 +2752,7 @@ const ShiftReportRefundKindSchema = z.object({
 const ShiftReportRefundsSchema = z
   .object({
     count: z.number().int().openapi({ description: "Returns and voids processed on this shift (of any shift's sales).", example: 3 }),
-    total: money("1.700", "Sum of their `amountRefunded`: the shift's `totalRefunds`."),
+    total: money("1.700", "Sum of their `total` (before cash rounding): the shift's `totalRefunds`. `byMethod` is the money actually given back."),
     returns: ShiftReportRefundKindSchema,
     voids: ShiftReportRefundKindSchema,
     byMethod: ShiftReportMethodsSchema.openapi({ description: "Money given back per method." }),
@@ -2792,7 +2792,7 @@ const ShiftReportComparisonSchema = z
     date: z.string().openapi({ example: "2026-11-19" }),
     netSales: money("43.080", "That shift's net sales."),
     change: money("4.320", "This shift's net sales − that shift's, signed."),
-    changePercent: z.number().nullable().openapi({ description: "change ÷ that shift's net sales × 100, one decimal. null when that shift sold nothing.", example: 10 }),
+    changePercent: z.number().nullable().openapi({ description: "change ÷ that shift's net sales × 100, one decimal. null when that shift's net sales were zero or less.", example: 10 }),
   })
   .openapi("ShiftReportComparison", {
     description:
@@ -2827,14 +2827,14 @@ const alertList = <T extends z.ZodTypeAny>(item: T, description: string) =>
 
 const ShiftReportStoreAlertsSchema = z
   .object({
-    outOfStock: alertList(ShiftReportStockItemSchema, "Tracked, active items at zero or below at this store; lowest first, at most 10."),
+    outOfStock: alertList(ShiftReportStockItemSchema, "Tracked, active items at zero or below at this store; lowest first, at most 10. An item the store has never stocked is not listed."),
     belowReorderPoint: alertList(
       ShiftReportStockItemSchema,
       "Tracked, active items above zero but at or below their `reorderPoint`; furthest below first, at most 10."
     ),
     latePurchaseOrders: alertList(
       ShiftReportLatePoSchema,
-      "This store's issued or partially received purchase orders whose `expectedDate` is before the report's date; latest first, at most 10."
+      "This store's issued or partially received purchase orders whose `expectedDate` is before the report's date; most overdue first, at most 10."
     ),
   })
   .openapi("ShiftReportStoreAlerts", { description: "The store at the moment of the close." });
@@ -2879,7 +2879,7 @@ const shiftReportCore = {
   netSales: money("46.550", "sales.total − refunds.total: the shift's `netSales`."),
   varianceStatus: z.enum(["balanced", "over", "short"]).openapi({ example: "short" }),
   variance: money("-0.350"),
-  read: z.boolean().openapi({ description: "Whether the caller has marked it read. Always true for the shift's own cashier reading their report.", example: false }),
+  read: z.boolean().openapi({ description: "Whether the caller has marked it read. Always true for the shift's own cashier reading their report without `shift:read`.", example: false }),
   createdAt: isoDate("2026-11-26T16:35:00.000Z"),
 };
 

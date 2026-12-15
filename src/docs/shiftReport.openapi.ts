@@ -1,6 +1,5 @@
 /**
- * Purpose: Swagger for shift close reports, contract preview for frontend sign-off. The routes
- * answer 404 until the implementation ships.
+ * Purpose: Swagger for shift close reports.
  */
 import { registry, z } from "../config/openapi.registry";
 import {
@@ -14,9 +13,6 @@ import { API, errorResponse, json, server500, TENANT_AUTH_401, validation400 } f
 const security = [{ tenantBearerAuth: [] }];
 const tags = ["Shift Reports"];
 const storeBase = `${API}/stores/{storeId}`;
-
-export const SHIFT_REPORT_PREVIEW =
-  "**Contract preview (shift close reports):** documented for frontend sign-off; the route answers 404 until the implementation ships.";
 
 const storeIdParam = z.object({
   storeId: z.string().openapi({ description: "Store ID (24-char hex ObjectId).", example: "665f1c2e8a4b3c0012ab3400" }),
@@ -36,7 +32,7 @@ const HOW_BUILT = [
   "- `refunds`: the returns and voids processed on this shift, whatever shift their sale was on.",
   "- `netSales`, `netByMethod`, `cash`: the shift's own figures at close.",
   "- `comparison`: the same register on the same weekday a week earlier, the closed shift that opened nearest the same time of day within 2 hours; null when there is none.",
-  "- `storeAlerts`: the store at the moment of the close: items out of stock, items at or below their reorder point, and purchase orders past their expected date.",
+  "- `storeAlerts`: the store at the moment of the close: items it has stocked that are now out of stock, items at or below their reorder point, and purchase orders past their expected date.",
   "- `text`: the fixed template (no AI model) filled from those figures, for sharing. A line is left out when there is nothing to report.",
 ].join("\n");
 
@@ -53,7 +49,7 @@ registry.registerPath({
   path: `${storeBase}/shifts/{shiftId}/report`,
   tags,
   summary: "Get a shift's close report (close screen, PDF, sharing)",
-  description: [SHIFT_REPORT_PREVIEW, "", WHO_ONE, "", "What the till shows right after closing: call it with the closed shift's id.", "", HOW_BUILT].join("\n"),
+  description: [WHO_ONE, "", "What the till shows right after closing: call it with the closed shift's id.", "", HOW_BUILT].join("\n"),
   security,
   request: { params: shiftParams },
   responses: {
@@ -77,7 +73,7 @@ registry.registerPath({
   path: `${storeBase}/shift-reports`,
   tags,
   summary: "List a store's shift reports",
-  description: [SHIFT_REPORT_PREVIEW, "", WHO_LIST, "", "Newest closed first, with `unreadCount` for the badge."].join("\n"),
+  description: [WHO_LIST, "", "Newest closed first, with `unreadCount` for the badge."].join("\n"),
   security,
   request: { params: storeIdParam, query: listShiftReportsQuerySchema },
   responses: {
@@ -94,7 +90,7 @@ registry.registerPath({
   path: `${storeBase}/shift-reports/{reportId}`,
   tags,
   summary: "Get a shift report",
-  description: [SHIFT_REPORT_PREVIEW, "", WHO_ONE, "", "The same document as `GET .../shifts/{shiftId}/report`, by its own id (from the list). Reading does not mark it read."].join("\n"),
+  description: [WHO_ONE, "", "The same document as `GET .../shifts/{shiftId}/report`, by its own id (from the list). Reading does not mark it read."].join("\n"),
   security,
   request: { params: reportParams },
   responses: {
@@ -112,7 +108,7 @@ registry.registerPath({
   path: `${storeBase}/shift-reports/{reportId}/read`,
   tags,
   summary: "Mark a shift report read",
-  description: [SHIFT_REPORT_PREVIEW, "", WHO_LIST, "", "For the caller only. Marking it again changes nothing (still 200)."].join("\n"),
+  description: [WHO_LIST, "", "For the caller only. Marking it again changes nothing (still 200)."].join("\n"),
   security,
   request: { params: reportParams },
   responses: {
@@ -131,8 +127,6 @@ registry.registerPath({
   tags,
   summary: "List shift reports across stores",
   description: [
-    SHIFT_REPORT_PREVIEW,
-    "",
     "**Who:** `shift:read` in at least one store; lists the stores where the caller holds it. A `storeId` the caller cannot access is `403`.",
     "",
     "Newest closed first, with `unreadCount` over the same stores.",
@@ -156,7 +150,7 @@ registry.registerPath({
   path: `${API}/shift-reports/read-all`,
   tags,
   summary: "Mark every shift report read",
-  description: [SHIFT_REPORT_PREVIEW, "", "**Who:** `shift:read`. Marks, for the caller, every report they can see (or one store's with `storeId`)."].join("\n"),
+  description: ["**Who:** `shift:read`. Marks, for the caller, every report they can see (or one store's with `storeId`)."].join("\n"),
   security,
   request: { query: markAllShiftReportsReadQuerySchema },
   responses: {

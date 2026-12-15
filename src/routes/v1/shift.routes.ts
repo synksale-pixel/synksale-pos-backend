@@ -48,6 +48,7 @@ import {
   movementsForOrganization,
   cashiersForStore,
 } from "../../controllers/shift.controller";
+import { getForShift as getReportForShift } from "../../controllers/shiftReport.controller";
 
 // mergeParams: the :storeId of the mount path is what scopeToStore reads.
 export const storeShiftRouter = Router({ mergeParams: true });
@@ -57,6 +58,7 @@ storeShiftRouter.use(authenticate);
 storeShiftRouter.post("/", scopeToStore, authorize("sale:create"), validateRequest(openShiftSchema), open);
 storeShiftRouter.get("/", scopeToStoreAllowInactive, listForStore);
 storeShiftRouter.get("/:shiftId", scopeToStoreAllowInactive, getOne);
+storeShiftRouter.get("/:shiftId/report", scopeToStoreAllowInactive, getReportForShift);
 storeShiftRouter.post(
   "/:shiftId/breaks",
   scopeToStoreAllowInactive,

@@ -69,6 +69,8 @@ export interface IShift {
   closedById: mongoose.Types.ObjectId | null;
   closedByName: string | null;
   forceClosed: boolean;
+  /** The close report, written by the closing transaction; null before it, and for shifts closed before reports existed. */
+  reportId: mongoose.Types.ObjectId | null;
   breaks: IShiftBreak[];
 
   openingCashMinor: number;
@@ -142,6 +144,7 @@ const shiftSchema = new Schema<IShift, ShiftModel>(
     closedById: { type: Schema.Types.ObjectId, ref: "User", default: null },
     closedByName: { type: String, default: null },
     forceClosed: { type: Boolean, default: false },
+    reportId: { type: Schema.Types.ObjectId, ref: "ShiftReport", default: null },
     breaks: { type: [breakSchema], default: [] },
 
     openingCashMinor: { type: Number, required: true, min: 0 },
