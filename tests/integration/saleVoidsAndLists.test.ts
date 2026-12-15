@@ -3,8 +3,8 @@
  * sale:void or a manager's approval; every line, payment, stock unit and loyalty point back; the
  * shift's, the sale's and the customer's figures; Idempotency-Key replay) and the return lists
  * (visibility, filters, search, summary, across stores), plus the sale list's status=voided.
- * 4d-3: `voidable` on the sale, the return lists' amount filter and summary.byKind, and the store's
- * cashier list.
+ * 4d-3: `voidable` on the sale, the return lists' amount filter and summary.byKind, and the cashier
+ * lists (one store and across stores).
  */
 import mongoose from "mongoose";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -484,5 +484,78 @@ describe("store cashiers (4d-3)", () => {
     expect((await cashiers(cashier)).status).toBe(403);
     const outsider = await person(orgId, "nobody@alnoor.test", "Nobody", {});
     expect((await cashiers(outsider)).status).toBe(403);
+  });
+
+  it("lists them across stores: only where the caller has sale:read, each person once", async () => {
+    const all = (p: Person, query = "") => request.get(`/api/v1/cashiers${query}`).set(auth(p.token));
+    const ids = (res: { body: { data: { cashiers: { id: string }[] } } }) => res.body.data.cashiers.map((c) => c.id);
+    const roles = await Role.find({ organizationId: orgId });
+    const role = (slug: string) => roles.find((r) => r.slug === slug)!._id;
+
+    // Two more stores: Maryam (also at the first) and Zaid at RIFA, Huda at SITR.
+    const rifa = (await post(admin.token, "/api/v1/stores", storeBody("RIFA"))).store._id;
+    const sitr = (await post(admin.token, "/api/v1/stores", storeBody("SITR"))).store._id;
+    const zaid = new mongoose.Types.ObjectId();
+    const huda = new mongoose.Types.ObjectId();
+    const template = (await Shift.findById(managerShift).lean())!;
+    const addShift = async (store: string, cashierId: unknown, cashierName: string) => {
+      const oid = new mongoose.Types.ObjectId(store);
+      await Shift.collection.insertOne({
+        ...template,
+        _id: new mongoose.Types.ObjectId(),
+        storeId: oid,
+        registerId: new mongoose.Types.ObjectId(),
+        cashierId: new mongoose.Types.ObjectId(String(cashierId)),
+        cashierName,
+        isOpen: false,
+        status: "closed",
+        openedAt: new Date(Date.now() + 60_000),
+      } as never);
+    };
+    await addShift(rifa, manager.id, "Maryam Hasan");
+    await addShift(rifa, zaid, "Zaid Omar");
+    await addShift(sitr, huda, "Huda Saleh");
+
+    // The owner sees every store; Maryam once, under the name of the latest shift.
+    const everyone = await all(admin);
+    expect(everyone.status, JSON.stringify(everyone.body)).toBe(200);
+    expect([...ids(everyone)].sort()).toEqual([cashier.id, manager.id, String(zaid), String(huda)].sort());
+    expect(everyone.body.data.cashiers.find((c: { id: string }) => c.id === manager.id).name).toBe("Maryam Hasan");
+
+    // sale:read at RIFA, only sale:create at SITR: RIFA's people alone.
+    const mixed = await person(orgId, "mixed@alnoor.test", "Mixed", {
+      storeAccess: [
+        { storeId: rifa, roleId: role("accountant") },
+        { storeId: sitr, roleId: role("cashier") },
+      ],
+    });
+    expect(ids(await all(mixed))).toEqual([manager.id, String(zaid)]);
+    expect(ids(await all(mixed, `?storeId=${rifa}`))).toEqual([manager.id, String(zaid)]);
+    expect((await all(mixed, `?storeId=${sitr}`)).status).toBe(403);
+    expect((await all(mixed, `?storeId=${storeId}`)).status).toBe(403);
+
+    // One store for the owner; a malformed id is refused.
+    expect(ids(await all(admin, `?storeId=${sitr}`))).toEqual([String(huda)]);
+    expect((await all(admin, "?storeId=nope")).status).toBe(400);
+
+    // No sale:read anywhere.
+    expect((await all(cashier)).status).toBe(403);
+
+    // Another organization's owner sees none of them.
+    const other = await Organization.create({
+      name: "Other",
+      slug: "other",
+      contactEmail: "owner@other.test",
+      contactPhone: "+973 1234 5679",
+      approvalStatus: "approved",
+      isActive: true,
+      settings: { currency: "BHD", timezone: "Asia/Bahrain" },
+    });
+    await seedDefaultRolesForOrganization(other._id);
+    const otherAdminRole = (await Role.findOne({ organizationId: other._id, slug: "org_admin" }))!;
+    const stranger = await person(other._id, "owner@other.test", "Owner", { orgRoleId: otherAdminRole._id });
+    const none = await all(stranger);
+    expect(none.status, JSON.stringify(none.body)).toBe(200);
+    expect(none.body.data.cashiers).toEqual([]);
   });
 });

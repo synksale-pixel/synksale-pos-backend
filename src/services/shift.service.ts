@@ -1024,6 +1024,18 @@ export async function listOrganizationCashMovements(
 // Cashiers (4d-3)
 // ==========================================
 
+/** The people on the matching shifts: id and the name from their latest one, each once, A–Z. */
+async function cashiersOfShifts(match: Record<string, unknown>) {
+  const rows = await Shift.aggregate<{ _id: mongoose.Types.ObjectId; name: string }>([
+    { $match: match },
+    { $sort: { openedAt: -1 } },
+    { $group: { _id: "$cashierId", name: { $first: "$cashierName" } } },
+  ]);
+  const cashiers = rows.map((row) => ({ id: String(row._id), name: row.name }));
+  cashiers.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.id.localeCompare(b.id));
+  return { cashiers };
+}
+
 /**
  * Everyone who has worked a shift at this store, for the cashier filter on the sale, return and
  * shift lists: id and the name from their latest shift, A–Z. Every sale and return is on a shift,
@@ -1031,12 +1043,26 @@ export async function listOrganizationCashMovements(
  * only `sale:read` at the store (the route checks it), not `user:read`.
  */
 export async function listStoreCashiers(actor: ShiftActor, storeId: string) {
-  const rows = await Shift.aggregate<{ _id: mongoose.Types.ObjectId; name: string }>([
-    { $match: { organizationId: new mongoose.Types.ObjectId(actor.organizationId), storeId: new mongoose.Types.ObjectId(storeId) } },
-    { $sort: { openedAt: -1 } },
-    { $group: { _id: "$cashierId", name: { $first: "$cashierName" } } },
-  ]);
-  const cashiers = rows.map((row) => ({ id: String(row._id), name: row.name }));
-  cashiers.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.id.localeCompare(b.id));
-  return { cashiers };
+  return cashiersOfShifts({
+    organizationId: new mongoose.Types.ObjectId(actor.organizationId),
+    storeId: new mongoose.Types.ObjectId(storeId),
+  });
+}
+
+/**
+ * The same across every store where the caller holds `sale:read`, each person once. A `storeId`
+ * narrows to that store (the route has checked access to it, not the permission there).
+ */
+export async function listOrganizationCashiers(actor: ShiftActor, storeId?: string) {
+  if (storeId) {
+    if (!(await can(actor, storeId, "sale:read"))) throw forbidden("Listing cashiers needs sale:read at this store.");
+    return listStoreCashiers(actor, storeId);
+  }
+  const stores = await storesWithPermission(actor.user, "sale:read");
+  if (stores !== "all" && stores.size === 0) throw forbidden("Listing cashiers needs sale:read.");
+  const match = {
+    organizationId: new mongoose.Types.ObjectId(actor.organizationId),
+    ...(stores === "all" ? {} : { storeId: { $in: [...stores].map((id) => new mongoose.Types.ObjectId(id)) } }),
+  };
+  return runOrganizationWide(() => cashiersOfShifts(match));
 }
