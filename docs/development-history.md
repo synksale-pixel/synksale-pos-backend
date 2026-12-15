@@ -3245,3 +3245,20 @@ the approvals' expiry. Both are added, with `ShiftReport`.
 **On deploy: run `npm run migrate`** (creates the indexes; no data changes, no backfill).
 
 Testing (1806 pass): `shiftReports.test.ts` (10) and `shiftReportText.test.ts` (3).
+
+## 👥 Cashiers across stores (2026-12-15)
+
+Frontend ask from their 15-Dec note: their sale and return lists cover every store, so they called
+`GET /stores/:storeId/cashiers` once per store and merged.
+
+### Implemented
+- `GET /cashiers` → `{ cashiers: [{ id, name }] }`, A–Z: everyone who has worked a shift at the
+  stores where the caller holds `sale:read`, each person once, with the name from their latest
+  shift there. `403` when they hold it nowhere.
+- `?storeId=` narrows to one store and needs `sale:read` at that store. A malformed id is `400`.
+- The per-store route is unchanged; both share one query.
+
+No new indexes, permissions or migrations.
+
+Testing: `saleVoidsAndLists.test.ts` (+1: several stores, mixed roles, `storeId`, another
+organization).

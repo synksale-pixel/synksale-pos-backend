@@ -263,6 +263,9 @@ export const listCashMovementsQuerySchema = z.object({
 /** `GET /cash-movements`: the same filters across every store the caller can access. */
 export const listOrganizationCashMovementsQuerySchema = listCashMovementsQuerySchema.extend({ storeId: storeFilter });
 
+/** GET /cashiers: the cashier filter's names across stores. */
+export const listOrganizationCashiersQuerySchema = z.object({ storeId: storeFilter });
+
 export type OpenShiftInput = z.infer<typeof openShiftSchema>;
 export type StartBreakInput = z.infer<typeof startBreakSchema>;
 export type CloseShiftInput = z.infer<typeof closeShiftSchema>;

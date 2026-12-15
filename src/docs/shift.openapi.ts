@@ -7,6 +7,7 @@ import {
   cashMovementSchema,
   closeShiftSchema,
   listCashMovementsQuerySchema,
+  listOrganizationCashiersQuerySchema,
   listOrganizationCashMovementsQuerySchema,
   listOrganizationShiftsQuerySchema,
   listShiftsQuerySchema,
@@ -526,6 +527,27 @@ registry.registerPath({
     400: validation400,
     401: TENANT_AUTH_401,
     403: errorResponse("No access to the store, or no `sale:read` there.", "Access Denied: insufficient permissions.", 403),
+    500: server500,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: `${API}/cashiers`,
+  tags,
+  summary: "List cashiers across stores (for list filters)",
+  description: [
+    "**Who:** `sale:read` at any store. `user:read` is not needed.",
+    "",
+    "Everyone who has worked a shift at the stores where the caller holds `sale:read` (deactivated stores included), **each person once**, with the name from their latest shift there, A–Z. `storeId` narrows to one store and then needs `sale:read` there; the answer is the same as `GET /stores/{storeId}/cashiers`. Not paged.",
+  ].join("\n"),
+  security,
+  request: { query: listOrganizationCashiersQuerySchema },
+  responses: {
+    200: { description: "The cashiers.", content: json(successEnvelope("OrganizationCashierListResponse", StoreCashierListDataSchema, "Cashiers fetched successfully.")) },
+    400: validation400,
+    401: TENANT_AUTH_401,
+    403: errorResponse("No `sale:read` at any store, or with `storeId`, no access to that store or no `sale:read` there.", "Access Denied: insufficient permissions.", 403),
     500: server500,
   },
 });
