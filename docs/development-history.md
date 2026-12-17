@@ -3262,3 +3262,55 @@ No new indexes, permissions or migrations.
 
 Testing: `saleVoidsAndLists.test.ts` (+1: several stores, mixed roles, `storeId`, another
 organization).
+
+## 📊 Reports — Phase 4e contract: daily report, sales report, VAT summary (2026-12-17)
+
+Documents the last part of Phase 4 for frontend sign-off. The routes are contract previews and
+answer 404 until implemented. Built from the frontend's 19-Nov ask
+(`GET /stores/:storeId/reports/daily`) and what Sales Reports, Analytics and the dashboards work
+out in the browser today.
+
+### Endpoints
+- `GET /stores/:storeId/reports/daily?date=`: one store's day (Z report). `figures`,
+  `byPaymentMethod`, `byTaxRate`, `cash`, `byHour`, `topItems` (10), `final`.
+- `GET /reports/sales?from&to&storeId&cashierId`: a range, up to 366 days. `figures`,
+  `byPaymentMethod`, `byDay`, `byHour`, `byStore`, `byCashier`, `items` (50).
+- `GET /reports/vat?from&to&storeId`: output VAT per tax registration number. Sales, credit notes
+  and net; by invoice type, by rate, and by HSN/SAC in India.
+
+### Changed from the frontend's ask
+- `byTaxRate[].parts[{ label, amount }]` is `components[{ name, rate, taxAmount }]`, the names
+  sales already use, and each row has sales, credit notes and net.
+- `sales.gross/discounts/net` became `figures`, with returns, voids and net sales side by side.
+
+### Defaults for the frontend to confirm
+1. Computed on request, nothing stored and no Z number: the documents behind it never change.
+   `final` is true once the day is over and its shifts are closed.
+2. A return or void counts on the day it was processed, not the day of its sale.
+3. Voided sales stay in `sales` and come off as `voids`, as on shifts. The browser engine drops
+   both, so its sale count and gross are lower than these when there are voids; net sales agree
+   when the void is on the same day.
+4. `netSales` includes VAT, as on shifts; `netExcludingTax` is there too.
+5. `cash` covers closed shifts that opened that day, each whole. A shift past midnight keeps all
+   its cash on the opening day, so `salesCash` can differ from the cash taken that day.
+6. Permissions: `report:view_store` + `sale:read`, and `shift:read` for `cash`. Cashiers hold only
+   the first and get 403: the store's cash takings would give away their blind close. The VAT
+   summary needs `report:view_org`.
+7. Comparison with an earlier period is a second call.
+8. A refund counts against the cashier who processed it.
+9. Bad dates are refused (400), not ignored as in the lists.
+10. The VAT summary is output VAT only. Vendor bills belong to the organization, not to a store or
+    a registration number, so input VAT needs its own decision.
+11. No sales-by-category yet: sale lines do not record a category. It could use the product's
+    category at the time of the report.
+
+### For the 4e implementation
+- Group VAT by the sale's `seller.taxRegistrationNumber` snapshot, not the store's current number.
+  `invoiceType: plain` goes to `plain` only.
+- `date` in the future (the store's today) is 400; `from`/`to` default to the organization's today.
+- `byHour` needs each store's timezone in the aggregation.
+- Check the indexes: `{ organizationId, storeId, date }` exists on sales and returns. A report over
+  every store should match `storeId: { $in }` so it uses them.
+- Remove the preview note from `report.openapi.ts`.
+
+Testing: `reportContract.test.ts` (paths, schemas, query rules).
