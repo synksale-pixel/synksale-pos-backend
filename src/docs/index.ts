@@ -26,6 +26,7 @@ import "./shift.openapi";
 import "./sale.openapi";
 import "./saleReturn.openapi";
 import "./shiftReport.openapi";
+import "./report.openapi";
 import "./platformAuth.openapi";
 import "./platformOrganization.openapi";
 import "./platformAudit.openapi";

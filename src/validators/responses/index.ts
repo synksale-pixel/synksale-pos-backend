@@ -2925,3 +2925,218 @@ export const ShiftReportListDataSchema = z
 export const ShiftReportReadAllDataSchema = z
   .object({ marked: z.number().int().openapi({ description: "How many reports were newly marked read.", example: 3 }) })
   .openapi("ShiftReportReadAllData");
+
+// ---------- Reports (Phase 4e, contract) ----------
+
+const reportStore = PersonRefSchema.openapi({ example: { id: "665f1c2e8a4b3c0012ab3400", name: "Manama Store" } });
+const reportCurrency = z.object({ code: z.string().openapi({ example: "BHD" }), decimals: z.number().int().openapi({ example: 3 }) });
+
+const ReportCountTotalSchema = z
+  .object({ count: z.number().int().openapi({ example: 2 }), total: money("8.800", "VAT included, before cash rounding.") })
+  .openapi("ReportCountTotal");
+
+const ReportFiguresSchema = z
+  .object({
+    sales: z.object({
+      count: z.number().int().openapi({ description: "Sales made, later voided ones included.", example: 42 }),
+      gross: money("142.000", "Sum of the sales' `subtotal`: lines as priced, before anything is taken off."),
+      discounts: money("7.500", "Line and cart discounts."),
+      loyaltyValue: money("2.500", "Loyalty points used, kept apart from discounts."),
+      tax: money("12.000", "VAT on these sales."),
+      total: money("132.000", "Sum of the sales' `total`, VAT included. With VAT-inclusive prices it is gross − discounts − loyaltyValue; otherwise VAT is added on top."),
+      average: money("3.143", "total ÷ count, rounded half up. \"0.000\" with no sales."),
+      units: z.number().openapi({ description: "Sum of the lines' quantities. Decimal with weighed items.", example: 97 }),
+    }),
+    returns: ReportCountTotalSchema.openapi({ description: "Returns processed in the period, whenever the sale was made." }),
+    voids: ReportCountTotalSchema.openapi({ example: { count: 1, total: "4.400" }, description: "Voids processed in the period. The voided sale stays in `sales`, so the two cancel out in `netSales`." }),
+    netSales: money("118.800", "sales.total − returns.total − voids.total, VAT included. The headline figure, defined as on the shift and its report."),
+    netTax: money("10.800", "sales.tax − the VAT on the returns and voids."),
+    netExcludingTax: money("108.000", "netSales − netTax."),
+    cashRounding: money("0.000", "Cash rounding on sales less that on refunds, signed. netSales + cashRounding equals the sum of `byPaymentMethod[].net`."),
+  })
+  .openapi("ReportFigures");
+
+const ReportPaymentMethodSchema = z
+  .object({
+    method: z.enum(SALE_PAYMENT_METHODS).openapi({ example: "cash" }),
+    count: z.number().int().openapi({ description: "Sales paid wholly or partly by this method.", example: 20 }),
+    amount: money("52.000", "Taken by this method (cash net of change)."),
+    refunded: money("4.000", "Given back by this method."),
+    net: money("48.000", "amount − refunded."),
+  })
+  .openapi("ReportPaymentMethod");
+
+const ReportTaxAmountsSchema = z
+  .object({ taxableAmount: money("120.000", "Value before VAT."), taxAmount: money("12.000") })
+  .openapi("ReportTaxAmounts");
+
+const ReportTaxRateSchema = z
+  .object({
+    taxPreference: z.enum(["standard", "zero_rated", "exempt", "out_of_scope"]).openapi({ example: "standard" }),
+    name: z.string().nullable().openapi({ description: "The rate's name as on the sale; null when the item carries no rate.", example: "VAT 10%" }),
+    rate: z.number().openapi({ description: "The whole rate (18 for CGST 9% + SGST 9%).", example: 10 }),
+    sales: ReportTaxAmountsSchema,
+    creditNotes: ReportTaxAmountsSchema.openapi({ description: "Returns and voids processed in the period, as positive amounts." }),
+    net: ReportTaxAmountsSchema.openapi({ description: "sales − creditNotes." }),
+    components: z
+      .array(z.object({ name: z.string().openapi({ example: "VAT" }), rate: z.number().openapi({ example: 10 }), taxAmount: money("10.800", "Net of credit notes.") }))
+      .openapi({ description: "The net VAT by component: CGST and SGST in India, one row elsewhere; empty without a rate." }),
+  })
+  .openapi("ReportTaxRate", { description: "One row per tax treatment and rate. Plain receipts (a store with no tax number) are not in these rows." });
+
+const ReportCashSchema = z
+  .object({
+    shiftCount: z.number().int().openapi({ description: "Closed shifts included below.", example: 2 }),
+    openShiftCount: z.number().int().openapi({ description: "Shifts opened that day and still running. None of their cash is included until they close.", example: 0 }),
+    opening: money("100.000", "Sum of the opening floats."),
+    salesCash: money("52.000"),
+    refundsCash: money("4.000"),
+    payIns: money("0.000"),
+    payOuts: money("5.000"),
+    drops: money("40.000"),
+    expected: money("103.000", "opening + salesCash − refundsCash + payIns − payOuts − drops."),
+    counted: money("102.500"),
+    variance: money("-0.500", "counted − expected, signed."),
+  })
+  .openapi("ReportCash", {
+    description:
+      "The closed shifts that **opened** on this day, each counted whole. A shift that runs past midnight therefore puts all its cash on its opening day, while its sales after midnight are on the next day: on such days `salesCash` differs from the cash row of `byPaymentMethod`.",
+  });
+
+const ReportHourSchema = z
+  .object({
+    hour: z.number().int().openapi({ description: "0-23, the store's local time.", example: 18 }),
+    count: z.number().int().openapi({ description: "Sales rung in this hour.", example: 9 }),
+    total: money("31.200", "Their total, before returns."),
+  })
+  .openapi("ReportHour");
+
+const ReportItemSchema = z
+  .object({
+    variantId: objectId("665f1c2e8a4b3c0012ab2100"),
+    productId: objectId("665f1c2e8a4b3c0012ab2000"),
+    name: z.string().openapi({ description: "As on the latest sale line in the period.", example: "India Gate Basmati 5kg" }),
+    sku: z.string().nullable().openapi({ example: "IGB-5KG" }),
+    quantity: z.number().openapi({ description: "Sold, before returns.", example: 31 }),
+    returnedQuantity: z.number().openapi({ description: "Returned or voided in the period.", example: 1 }),
+    total: money("124.000", "Sold: the lines' totals after discounts, VAT included."),
+    net: money("120.000", "total − what was credited back for the item."),
+  })
+  .openapi("ReportItem");
+
+export const DailyReportSchema = z
+  .object({
+    store: reportStore,
+    date: z.string().openapi({ example: "2026-12-16" }),
+    timezone: z.string().openapi({ example: "Asia/Bahrain" }),
+    currency: reportCurrency,
+    final: z.boolean().openapi({
+      description: "true once the day is over and every shift that opened on it is closed: the figures will not change again. false: show it as provisional.",
+      example: true,
+    }),
+    generatedAt: isoDate("2026-12-17T06:00:00.000Z"),
+    figures: ReportFiguresSchema,
+    byPaymentMethod: z.array(ReportPaymentMethodSchema).openapi({ description: "Every method, 0 when unused." }),
+    byTaxRate: z.array(ReportTaxRateSchema).openapi({ description: "Highest rate first. Empty when the store issues plain receipts." }),
+    cash: ReportCashSchema.nullable().openapi({ description: "null for a caller without `shift:read` at the store." }),
+    byHour: z.array(ReportHourSchema).openapi({ description: "Always 24 rows." }),
+    topItems: z.array(ReportItemSchema).openapi({ description: "Up to 10, most sold first (by quantity, then total)." }),
+  })
+  .openapi("DailyReport", { description: "One store's day (Z report)." });
+
+export const DailyReportDataSchema = z.object({ report: DailyReportSchema }).openapi("DailyReportData");
+
+const breakdownFigures = {
+  count: z.number().int().openapi({ description: "Sales.", example: 42 }),
+  total: money("132.000", "The sales' total, VAT included."),
+  refunds: money("13.200", "Returns and voids processed."),
+  netSales: money("118.800", "total − refunds."),
+};
+
+export const SalesReportSchema = z
+  .object({
+    from: z.string().openapi({ example: "2026-12-01" }),
+    to: z.string().openapi({ example: "2026-12-16" }),
+    currency: reportCurrency,
+    generatedAt: isoDate("2026-12-17T06:00:00.000Z"),
+    figures: ReportFiguresSchema,
+    byPaymentMethod: z.array(ReportPaymentMethodSchema).openapi({ description: "Every method, 0 when unused." }),
+    byDay: z
+      .array(z.object({ date: z.string().openapi({ example: "2026-12-16" }), ...breakdownFigures }).openapi("ReportDay"))
+      .openapi({ description: "Every day of the range, oldest first, 0 when nothing happened." }),
+    byHour: z.array(ReportHourSchema).openapi({ description: "Always 24 rows, over the whole range, each store in its own local time." }),
+    byStore: z
+      .array(z.object({ store: reportStore, ...breakdownFigures }).openapi("ReportStoreRow"))
+      .openapi({ description: "Every store covered, highest net sales first; stores with no sales included." }),
+    byCashier: z
+      .array(
+        z
+          .object({ cashier: PersonRefSchema.openapi({ description: "With the name from their latest document in the range." }), ...breakdownFigures })
+          .openapi("ReportCashierRow")
+      )
+      .openapi({ description: "Highest net sales first. A refund counts against whoever processed it, not whoever made the sale." }),
+    items: z.object({
+      count: z.number().int().openapi({ description: "Different items sold or returned: the full number, even when `rows` is cut at 50.", example: 180 }),
+      rows: z.array(ReportItemSchema).openapi({ description: "Up to 50, highest `net` first." }),
+    }),
+  })
+  .openapi("SalesReport");
+
+export const SalesReportDataSchema = z.object({ report: SalesReportSchema }).openapi("SalesReportData");
+
+const VatDocumentsSchema = z
+  .object({
+    count: z.number().int().openapi({ example: 420 }),
+    taxableAmount: money("1200.000"),
+    taxAmount: money("115.000"),
+    total: money("1315.000", "taxableAmount + taxAmount."),
+  })
+  .openapi("VatDocuments");
+
+const vatSides = {
+  sales: VatDocumentsSchema.openapi({ description: "Invoices issued in the period." }),
+  creditNotes: VatDocumentsSchema.openapi({ description: "Credit notes (returns and voids) issued in the period, as positive amounts." }),
+  net: VatDocumentsSchema.omit({ count: true }).openapi({ description: "sales − creditNotes. `net.taxAmount` is the output VAT for the period." }),
+};
+
+const VatHsnSchema = z
+  .object({
+    hsnOrSac: z.string().nullable().openapi({ description: "null: items sold without a code; fill them in on the product.", example: "1006" }),
+    unit: z.string().openapi({ example: "pcs" }),
+    rate: z.number().openapi({ example: 5 }),
+    quantity: z.number().openapi({ example: 310 }),
+    ...ReportTaxAmountsSchema.shape,
+    components: z.array(z.object({ name: z.string().openapi({ example: "CGST" }), rate: z.number().openapi({ example: 2.5 }), taxAmount: money("30.00") })),
+  })
+  .openapi("VatHsn", { description: "Net of credit notes." });
+
+const VatRegistrationSchema = z
+  .object({
+    taxRegistrationNumber: z.string().openapi({ description: "As printed on the invoices.", example: "200012345600002" }),
+    legalName: z.string().openapi({ description: "From the latest invoice or credit note in the period.", example: "Al Noor Trading W.L.L." }),
+    stores: z.array(reportStore).openapi({ description: "The stores that invoiced under this number in the period." }),
+    ...vatSides,
+    byInvoiceType: z.object({ full: z.object(vatSides), simplified: z.object(vatSides) }).openapi({
+      description: "full: customers with a tax number (B2B); simplified: everyone else. The invoices themselves: GET /sales?invoiceType=full.",
+    }),
+    byTaxRate: z.array(ReportTaxRateSchema).openapi({ description: "Highest rate first; zero-rated, exempt and out-of-scope sales on their own rows." }),
+    byHsn: z.array(VatHsnSchema).nullable().openapi({ description: "India only, by code, unit and rate; null elsewhere." }),
+  })
+  .openapi("VatRegistration");
+
+export const VatReportSchema = z
+  .object({
+    from: z.string().openapi({ example: "2026-10-01" }),
+    to: z.string().openapi({ example: "2026-12-31" }),
+    currency: reportCurrency,
+    generatedAt: isoDate("2027-01-02T06:00:00.000Z"),
+    registrations: z.array(VatRegistrationSchema).openapi({
+      description: "One entry per tax registration number, because each one files its own return. A store that changed its number during the period appears under both. Empty when nothing was invoiced with a tax number.",
+    }),
+    plain: z
+      .object({ sales: ReportCountTotalSchema, creditNotes: ReportCountTotalSchema })
+      .openapi({ description: "Plain receipts from stores with no tax number: outside every figure above, shown so the report can be reconciled with the sales report." }),
+  })
+  .openapi("VatReport");
+
+export const VatReportDataSchema = z.object({ report: VatReportSchema }).openapi("VatReportData");
