@@ -18,8 +18,14 @@ import { objectIdField } from "./product.validator";
 
 /** Best sellers on the daily report. */
 export const DAILY_REPORT_TOP_ITEMS = 10;
-/** Item rows on the sales report (the count is always the full number). */
-export const SALES_REPORT_ITEMS = 50;
+/** Best sellers on the sales report; every item is on GET /reports/sales/items. */
+export const SALES_REPORT_TOP_ITEMS = 10;
+/** Page size of GET /reports/sales/items: default and most (a CSV export pages through). */
+export const REPORT_ITEMS_DEFAULT_LIMIT = 50;
+export const REPORT_ITEMS_MAX_LIMIT = 500;
+/** Orders for GET /reports/sales/items. `name` defaults to ascending, the others to descending. */
+export const REPORT_ITEM_SORTS = ["net", "total", "quantity", "returnedQuantity", "name"] as const;
+export type ReportItemSort = (typeof REPORT_ITEM_SORTS)[number];
 /** The longest range a report covers, both days included (a leap year). */
 export const REPORT_MAX_DAYS = 366;
 
@@ -64,6 +70,27 @@ export const salesReportQueryShape = z.object({
   }),
 });
 export const salesReportQuerySchema = salesReportQueryShape.superRefine(checkRange);
+
+/** GET /reports/sales/items: the sales report's filters, plus paging and order. */
+export const salesReportItemsQueryShape = salesReportQueryShape.extend({
+  sort: z.enum(REPORT_ITEM_SORTS, { errorMap: () => ({ message: `sort must be one of: ${REPORT_ITEM_SORTS.join(", ")}.` }) }).optional().openapi({
+    description: "Default `net` (highest first, as an ABC / Pareto split needs). Ties are broken by variant, so pages never overlap.",
+    example: "net",
+  }),
+  order: z.enum(["asc", "desc"], { errorMap: () => ({ message: "order must be asc or desc." }) }).optional().openapi({
+    description: "Default `desc`, or `asc` for `sort=name`.",
+    example: "desc",
+  }),
+  page: z.coerce.number().int().min(1, { message: "page must be 1 or more." }).optional().openapi({ description: "1-based (default 1).", example: 1 }),
+  limit: z.coerce
+    .number()
+    .int()
+    .min(1, { message: "limit must be 1 or more." })
+    .max(REPORT_ITEMS_MAX_LIMIT, { message: `limit must be at most ${REPORT_ITEMS_MAX_LIMIT}.` })
+    .optional()
+    .openapi({ description: `Page size (default ${REPORT_ITEMS_DEFAULT_LIMIT}, at most ${REPORT_ITEMS_MAX_LIMIT}).`, example: REPORT_ITEMS_DEFAULT_LIMIT }),
+});
+export const salesReportItemsQuerySchema = salesReportItemsQueryShape.superRefine(checkRange);
 
 export const vatReportQueryShape = z.object({
   ...rangeFields,

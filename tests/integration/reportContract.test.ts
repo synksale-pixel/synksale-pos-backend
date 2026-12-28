@@ -4,13 +4,18 @@
 
 import { describe, expect, it } from "vitest";
 import { request } from "../helpers/testApp";
-import { dailyReportQuerySchema, salesReportQuerySchema, vatReportQuerySchema } from "../../src/validators/report.validator";
+import {
+  dailyReportQuerySchema,
+  salesReportItemsQuerySchema,
+  salesReportQuerySchema,
+  vatReportQuerySchema,
+} from "../../src/validators/report.validator";
 
 describe("OpenAPI document", () => {
   it("lists the report paths as previews, with their schemas", async () => {
     const res = await request.get("/api-docs.json");
     expect(res.status).toBe(200);
-    for (const suffix of ["/stores/{storeId}/reports/daily", "/v1/reports/sales", "/v1/reports/vat"]) {
+    for (const suffix of ["/stores/{storeId}/reports/daily", "/v1/reports/sales", "/v1/reports/sales/items", "/v1/reports/vat"]) {
       const path = Object.keys(res.body.paths).find((x) => x.endsWith(suffix));
       expect(path, suffix).toBeDefined();
       expect(Object.keys(res.body.paths[path!])).toEqual(["get"]);
@@ -22,8 +27,27 @@ describe("OpenAPI document", () => {
       expect.arrayContaining(["final", "figures", "byPaymentMethod", "byTaxRate", "cash", "byHour", "topItems"])
     );
     expect(props("SalesReport")).toEqual(
-      expect.arrayContaining(["figures", "byPaymentMethod", "byDay", "byHour", "byStore", "byCashier", "items"])
+      expect.arrayContaining([
+        "figures",
+        "byPaymentMethod",
+        "byDay",
+        "byHour",
+        "byStore",
+        "byCashier",
+        "byCategory",
+        "returnsByReason",
+        "discountedSales",
+        "itemCount",
+        "topItems",
+      ])
     );
+    expect(props("SalesReport")).not.toContain("items");
+    expect(props("ReportCashierRow")).toEqual(expect.arrayContaining(["discounts", "returns", "voids", "refunds", "netSales"]));
+    expect(props("ReportCategoryRow")).toEqual(["category", "count", "total", "refunds", "netSales"]);
+    expect(props("ReportReturnReason")).toEqual(["reason", "count", "total"]);
+    expect(props("ReportDiscountedSales")).toEqual(["count", "total", "discounts"]);
+    expect(props("ReportItem")).toContain("category");
+    expect(props("SalesReportItemsData")).toEqual(expect.arrayContaining(["items", "pagination"]));
     expect(props("VatRegistration")).toEqual(
       expect.arrayContaining(["taxRegistrationNumber", "sales", "creditNotes", "net", "byInvoiceType", "byTaxRate", "byHsn"])
     );
@@ -42,6 +66,7 @@ describe("query", () => {
 
   it.each([
     ["sales", salesReportQuerySchema],
+    ["sales items", salesReportItemsQuerySchema],
     ["vat", vatReportQuerySchema],
   ])("checks the %s report's range", (_name, schema) => {
     const ok = (query: object) => schema.safeParse(query).success;
@@ -53,5 +78,17 @@ describe("query", () => {
     expect(ok({ from: "2026-12-16" })).toBe(false);
     expect(ok({ to: "2026-12-16" })).toBe(false);
     expect(ok({ storeId: "nope" })).toBe(false);
+  });
+
+  it("refuses bad paging and order on the items list, and caps the page at 500", () => {
+    const ok = (query: object) => salesReportItemsQuerySchema.safeParse(query).success;
+    expect(ok({ page: "2", limit: "500", sort: "quantity", order: "asc", cashierId: "665f1c2e8a4b3c0012ab1100" })).toBe(true);
+    expect(ok({ sort: "name" })).toBe(true);
+    expect(ok({ limit: "501" })).toBe(false);
+    expect(ok({ limit: "0" })).toBe(false);
+    expect(ok({ page: "0" })).toBe(false);
+    expect(ok({ page: "x" })).toBe(false);
+    expect(ok({ sort: "margin" })).toBe(false);
+    expect(ok({ order: "up" })).toBe(false);
   });
 });
