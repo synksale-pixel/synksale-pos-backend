@@ -3314,3 +3314,46 @@ out in the browser today.
 - Remove the preview note from `report.openapi.ts`.
 
 Testing: `reportContract.test.ts` (paths, schemas, query rules).
+
+## 🧾 Tax Step 1 fields: bill inputTax, UAE emirate, Saudi customers (2026-12-28)
+
+From the frontend's 20-Dec update. The frontend sends these behind `VITE_FEATURE_TAX_COMPLIANCE`;
+the strict validators refused them until now. The tax-return report (`GET /reports/tax-return`)
+comes later and reads these fields.
+
+### Bills: `inputTax`
+- Optional on `POST /bills`; returned on `GET /bills/:id`, in the bill list and wherever bill
+  summaries appear. `null` when not sent and on older bills.
+- Shape: `recoverable`, `nonRecoverableReason` (entertainment, personal_use, motor_vehicle,
+  blocked_credit, exempt_use, no_tax_invoice, other), `supplyKind` (null = domestic, `services`,
+  `import_goods`), `reverseCharge`, `customsDeclarationNumber`, `customsDate`, `customsVat`,
+  `customsVatDeferred`. The response always carries every key.
+- Rules: a reason only when not recoverable (and then required); customs fields only for
+  `import_goods`; services are always reverse charge (`reverseCharge` defaults to true for them);
+  imported goods are reverse charge only with `customsVatDeferred`, which is UAE-only (checked
+  from the organization's currency) and has no `customsVat`; no reverse charge without a
+  `supplyKind` (domestic reverse charge not supported yet); `customsDate` not in the future;
+  `customsVat` at the currency's decimals.
+- Stored as sent. It never changes `total`, `tax` or `balanceDue`: reverse charge and customs
+  VAT are not owed to the vendor.
+
+### Stores: emirate in `address.stateCode`
+- A UAE store may send its emirate (`AZ`, `DU`, `SH`, `AJ`, `UQ`, `RK`, `FU`, any case, stored
+  uppercase) for VAT201 boxes 1a-1g (`src/config/emirates.config.ts`). Optional, so existing UAE
+  stores keep working; the frontend makes it required in its form.
+- India keeps its GST state codes; any other country still refuses a stateCode
+  (`stateCodeProblem` in store.validator.ts, used by the validator and the service).
+
+### Customers: Saudi national address and `buyerId`
+- `address.buildingNumber` and `address.additionalNumber` (4 digits), `address.district`.
+- `buyerId: { scheme, value } | null`, schemes CRN, 700, NAT, IQA, MOM, MLS, SAG, GCC, PAS, OTH.
+  CRN 10 digits, 700 starts with 7, NAT with 1, IQA with 2; the others up to 50 letters, digits
+  or hyphens, stored uppercase.
+- `buyerId`, `buildingNumber` and `additionalNumber` are Saudi-only (400 on that field
+  elsewhere, on create, update and import). `district` is allowed everywhere.
+- Never both a VAT number and a buyer ID: both in one request is 400; setting a VAT number on an
+  update clears a stored buyer ID; a buyer ID for a customer who keeps a VAT number is 400.
+- The sale's customer snapshot now carries `buyerId` (and the new address fields, which the
+  snapshot already copied whole), so returns and reprints show it.
+
+Testing: `taxStep1.test.ts`.

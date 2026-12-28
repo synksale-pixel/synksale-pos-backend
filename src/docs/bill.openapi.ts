@@ -65,6 +65,29 @@ export const billRoundingExample = {
   lines: [{ goodsReceiptId: "665f1c2e8a4b3c0012ab3d20", goodsReceiptLineId: "665f1c2e8a4b3c0012ab3d21" }],
 };
 
+/** Tax Step 1: imported goods, VAT paid at customs and claimed back. */
+export const billImportExample = {
+  vendorId: "665f1c2e8a4b3c0012ab3901",
+  vendorInvoiceNumber: "CN-88123",
+  inputTax: {
+    recoverable: true,
+    reverseCharge: false,
+    supplyKind: "import_goods",
+    customsDeclarationNumber: "101-26-0045123",
+    customsDate: "2026-12-14",
+    customsVat: "125.000",
+  },
+  lines: [{ goodsReceiptId: "665f1c2e8a4b3c0012ab3d30", goodsReceiptLineId: "665f1c2e8a4b3c0012ab3d31" }],
+};
+
+/** Tax Step 1: a client dinner; the VAT cannot be claimed back. */
+export const billNonRecoverableExample = {
+  vendorId: "665f1c2e8a4b3c0012ab3902",
+  vendorInvoiceNumber: "R-5521",
+  inputTax: { recoverable: false, nonRecoverableReason: "entertainment" },
+  lines: [{ variantId: "665f1c2e8a4b3c0012ab3881", quantity: 1, unitCost: "40.000" }],
+};
+
 /** One transfer settles one bill in full and part of another. */
 export const vendorPaymentExample = {
   vendorId: "665f1c2e8a4b3c0012ab3900",
@@ -146,6 +169,7 @@ const BILL_MONEY_RULES = [
   "- VAT per line: only when the vendor (as copied onto the bill) is `vat_registered` and the product is `standard`. The rate defaults to the receipt line's PO rate, else the product's, else the organization's default; send `taxRateId` to match the invoice, or `null` for no VAT. An `overseas` vendor's bill carries no VAT in v1 (reverse charge comes with the VAT return).",
   `- \`vatAdjustment\`: when the vendor rounded VAT on the invoice total, enter the difference (at most ${MAX_VAT_ADJUSTMENT_MINOR} of the currency's smallest unit either way) so \`total\` matches the paper invoice. A positive adjustment needs at least one line that charges VAT.`,
   "- `costVariance` on goods lines: what the line costs minus what the receipt put into stock for the same quantity. For an organization with no TRN the comparison includes VAT (it is part of the cost), so a VAT figure different from the receipt's estimate shows up here too. Stock is never revalued.",
+  "- `inputTax` (optional, Tax Step 1): how the bill's VAT goes on the VAT return: recoverable or not (with a reason), services from abroad (reverse charge) or imported goods (customs declaration and the VAT paid at customs; UAE may defer it with `customsVatDeferred`). Stored as sent and returned on the bill and in the list (`null` when not entered). It never changes `total` or `balanceDue`. `customsVatDeferred` from an organization outside the UAE, or a `customsDate` in the future, is `400 VALIDATION_FAILED` on that field.",
 ].join("\n");
 
 const BILL_DATE_RULES = [
@@ -239,6 +263,8 @@ registry.registerPath({
           examples: {
             statement: { summary: "Two receipts (one at a new price) and a delivery charge", value: billExample },
             rounding: { summary: "Whole receipt line, VAT rounded on the invoice total", value: billRoundingExample },
+            importGoods: { summary: "Imported goods, VAT paid at customs (inputTax)", value: billImportExample },
+            nonRecoverable: { summary: "VAT that cannot be claimed back (inputTax)", value: billNonRecoverableExample },
           },
         },
       },

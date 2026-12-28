@@ -20,7 +20,7 @@ export interface IStore {
     state: string;
     country: string;
     postalCode: string;
-    /** India only: two-digit GST state code, printed as the place of supply. Null elsewhere. */
+    /** India: two-digit GST state code, printed as the place of supply. UAE: emirate code (VAT201 boxes 1a-1g). Null elsewhere. */
     stateCode?: string | null;
   };
   /**

@@ -54,6 +54,14 @@ export const indiaBusinessCustomerExample = {
   address: { city: "Bengaluru", state: "Karnataka", postalCode: "560001" },
 };
 
+/** Saudi Arabia: a business buyer with no VAT number, identified by its CR number (ZATCA). */
+export const saudiBusinessCustomerExample = {
+  name: "Al Waha Trading Est.",
+  phone: "+966 50 123 4567",
+  buyerId: { scheme: "CRN", value: "1010123456" },
+  address: { line1: "King Fahd Road", district: "Al Olaya", city: "Riyadh", postalCode: "12214", buildingNumber: "7235", additionalNumber: "3398" },
+};
+
 export const updateCustomerExample = { email: "fatima.k@example.bh", address: { city: "Riffa" } };
 
 export const importCustomersExample = {
@@ -102,10 +110,10 @@ const phoneExists409 = errorResponse(
 );
 
 const COUNTRY_RULES =
-  "**Country rules** (checked on the server, `400 VALIDATION_FAILED` on `taxRegistrationNumber`): the tax number must be valid for your organization's country (see the field). India: `stateCode` comes from the GSTIN's first two digits.";
+  "**Country rules** (checked on the server, `400 VALIDATION_FAILED` on `taxRegistrationNumber`): the tax number must be valid for your organization's country (see the field). India: `stateCode` comes from the GSTIN's first two digits. Saudi Arabia only: `buyerId`, `address.buildingNumber` and `address.additionalNumber` (400 on that field elsewhere). A customer has a `taxRegistrationNumber` or a `buyerId`, never both.";
 
 const RESPONSE_SHAPE =
-  "Response: the customer (`address` always present with nulls, `stateCode` read-only, `saleCount`, `totalSpent` and `lastSaleAt` kept by checkout). Loyalty points are on `GET /customers/:id/loyalty`.";
+  "Response: the customer (`address` always present with nulls, `buyerId` null unless set, `stateCode` read-only, `saleCount`, `totalSpent` and `lastSaleAt` kept by checkout). Loyalty points are on `GET /customers/:id/loyalty`.";
 
 registry.registerPath({
   method: "get",
@@ -204,6 +212,7 @@ registry.registerPath({
             walkIn: { summary: "Walk-in customer from the till", value: customerExample },
             business: { summary: "B2B customer (full tax invoice)", value: businessCustomerExample },
             india: { summary: "India B2B customer with a GSTIN", value: indiaBusinessCustomerExample },
+            saudi: { summary: "Saudi business buyer without a VAT number (buyerId)", value: saudiBusinessCustomerExample },
           },
         },
       },

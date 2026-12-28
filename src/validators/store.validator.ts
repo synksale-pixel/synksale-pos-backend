@@ -7,6 +7,7 @@ import "../config/openapi.registry"; // must load first: enables .openapi() on Z
 import { z } from "zod";
 import { COUNTRY_CODES } from "../config/currencies.config";
 import { GST_STATE_CODES } from "../config/gstStates.config";
+import { UAE_EMIRATE_CODES } from "../config/emirates.config";
 import { normalizeTaxId, taxIdProblem } from "../utils/taxId";
 import { moneyField } from "./product.validator";
 
@@ -54,6 +55,9 @@ const requiredText = (label: string, max: number, example: string) =>
     .max(max, { message: `${label} must be at most ${max} characters long.` })
     .openapi({ example });
 
+/** Every state code any country accepts; the store's country narrows it (stateCodeProblem). */
+const STATE_CODES = new Set<string>([...GST_STATE_CODES, ...UAE_EMIRATE_CODES]);
+
 const addressShape = {
   line1: requiredText("Address line 1", 200, "Building 2102, Road 2825"),
   line2: z
@@ -67,15 +71,39 @@ const addressShape = {
   country: requiredText("Country", 100, "Bahrain"),
   postalCode: requiredText("Postal code", 20, "428"),
   stateCode: z
-    .enum(GST_STATE_CODES, { message: "stateCode must be a two-digit GST state code (e.g. 29 for Karnataka)." })
+    .string()
+    .trim()
+    .toUpperCase()
+    .refine((code) => STATE_CODES.has(code), {
+      message: `stateCode must be a two-digit GST state code (India, e.g. 29 for Karnataka) or an emirate code (UAE: ${UAE_EMIRATE_CODES.join(", ")}).`,
+    })
     .nullable()
     .optional()
     .openapi({
-      description:
-        "India only: the two-digit GST state code of the store, printed as the place of supply. Required for a store in India (countryCode IN), and its effective GSTIN must start with it. Must be absent or null elsewhere.",
+      description: [
+        "**India:** the two-digit GST state code of the store, printed as the place of supply. Required for a store in India (countryCode IN), and its effective GSTIN must start with it.",
+        `**UAE:** the store's emirate (\`${UAE_EMIRATE_CODES.join("`, `")}\`), which places its sales in VAT201 boxes 1a-1g. Optional.`,
+        "Must be absent or null for stores in other countries.",
+      ].join("\n\n"),
       example: "29",
     }),
 };
+
+/** Why `stateCode` does not fit the store's country, or null. */
+export function stateCodeProblem(countryCode: string | null | undefined, stateCode: string | null | undefined): string | null {
+  if (!stateCode) return null;
+  if (countryCode === "IN") {
+    return (GST_STATE_CODES as string[]).includes(stateCode)
+      ? null
+      : "stateCode must be a two-digit GST state code for a store in India (e.g. 29 for Karnataka).";
+  }
+  if (countryCode === "AE") {
+    return (UAE_EMIRATE_CODES as string[]).includes(stateCode)
+      ? null
+      : `stateCode must be an emirate code for a store in the UAE: ${UAE_EMIRATE_CODES.join(", ")}.`;
+  }
+  return "stateCode is only for stores in India (GST state code) and the UAE (emirate).";
+}
 
 // ==========================================
 // Phase 4a-1: tax ID, receipt header and invoice numbering
@@ -165,8 +193,9 @@ function checkCountryRules(
 ) {
   const country = body.countryCode;
   const stateCode = body.address?.stateCode;
-  if (country && country !== "IN" && stateCode) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["address", "stateCode"], message: "stateCode is only for stores in India." });
+  const stateProblem = country ? stateCodeProblem(country, stateCode) : null;
+  if (stateProblem) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["address", "stateCode"], message: stateProblem });
   }
   if (country && body.taxRegistrationNumber) {
     const problem = taxIdProblem(country, body.taxRegistrationNumber);

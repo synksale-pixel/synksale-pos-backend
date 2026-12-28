@@ -144,6 +144,7 @@ function coreView(sale: ISale & { _id: ObjectId }, storeName: string) {
             phone: sale.customer.phone ?? null,
             taxRegistrationNumber: sale.customer.taxRegistrationNumber ?? null,
             stateCode: sale.customer.stateCode ?? null,
+            buyerId: sale.customer.buyerId ?? null,
             address: sale.customer.address ?? null,
           }
         : null,
@@ -672,6 +673,7 @@ export async function createSale(actor: ShiftActor, storeId: string, input: Crea
               phone: customer.phone ?? null,
               taxRegistrationNumber: customer.taxRegistrationNumber ?? null,
               stateCode: customer.stateCode ?? null,
+              buyerId: customer.buyerId ? { scheme: customer.buyerId.scheme, value: customer.buyerId.value } : null,
               address: customer.address ? JSON.parse(JSON.stringify(customer.address)) : null,
             }
           : null,

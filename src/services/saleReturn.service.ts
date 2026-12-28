@@ -107,6 +107,7 @@ function coreView(doc: ReturnRecord, storeName: string) {
             phone: doc.customer.phone ?? null,
             taxRegistrationNumber: doc.customer.taxRegistrationNumber ?? null,
             stateCode: doc.customer.stateCode ?? null,
+            buyerId: doc.customer.buyerId ?? null,
             address: doc.customer.address ?? null,
           }
         : null,

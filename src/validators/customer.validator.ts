@@ -45,6 +45,14 @@ const phoneField = z
     example: "+973 3600 1234",
   });
 
+/** A Saudi national address number: exactly 4 digits. */
+const fourDigits = (label: string, example: string) =>
+  z
+    .string()
+    .trim()
+    .regex(/^\d{4}$/, { message: `${label} must be exactly 4 digits.` })
+    .openapi({ example });
+
 const addressSchema = z
   .object({
     line1: optionalText("Address line 1", 200, "Flat 21, Building 450").nullable().optional(),
@@ -52,12 +60,88 @@ const addressSchema = z
     city: optionalText("City", 100, "Manama").nullable().optional(),
     state: optionalText("State", 100, "Capital Governorate").nullable().optional(),
     postalCode: optionalText("Postal code", 20, "317").nullable().optional(),
+    buildingNumber: fourDigits("buildingNumber", "7235")
+      .nullable()
+      .optional()
+      .openapi({ description: "Saudi Arabia only: the national address building number (4 digits). Needed on a B2B tax invoice (ZATCA)." }),
+    additionalNumber: fourDigits("additionalNumber", "3398")
+      .nullable()
+      .optional()
+      .openapi({ description: "Saudi Arabia only: the national address additional number (4 digits). Optional." }),
+    district: optionalText("District", 100, "Al Olaya")
+      .nullable()
+      .optional()
+      .openapi({ description: "District or neighbourhood; part of the Saudi national address." }),
   })
-  .strict({ message: "Unknown address field. Only line1, line2, city, state and postalCode are accepted." })
+  .strict({
+    message:
+      "Unknown address field. Only line1, line2, city, state, postalCode, buildingNumber, additionalNumber and district are accepted.",
+  })
   .openapi("CustomerAddressInput", {
     description:
-      "Every field is optional. On update, omitted fields are left unchanged and null clears one. Printed on a full tax invoice (B2B customers), so fill it in for customers with a tax number. The country is always your organization's.",
+      "Every field is optional. On update, omitted fields are left unchanged and null clears one. Printed on a full tax invoice (B2B customers), so fill it in for customers with a tax number. The country is always your organization's. `buildingNumber` and `additionalNumber` are for Saudi organizations only (400 elsewhere).",
   });
+
+// ==========================================
+// Buyer ID (Saudi Arabia, ZATCA)
+// ==========================================
+
+/** ZATCA buyer identification schemes, for a buyer with no VAT number. */
+export const BUYER_ID_SCHEMES = ["CRN", "700", "NAT", "IQA", "MOM", "MLS", "SAG", "GCC", "PAS", "OTH"] as const;
+export type BuyerIdScheme = (typeof BUYER_ID_SCHEMES)[number];
+
+/** Schemes with a fixed format: 10 digits, some with a fixed first digit. */
+const BUYER_ID_FORMATS: Partial<Record<BuyerIdScheme, { pattern: RegExp; rule: string }>> = {
+  CRN: { pattern: /^\d{10}$/, rule: "10 digits" },
+  "700": { pattern: /^7\d{9}$/, rule: "10 digits starting with 7" },
+  NAT: { pattern: /^1\d{9}$/, rule: "10 digits starting with 1" },
+  IQA: { pattern: /^2\d{9}$/, rule: "10 digits starting with 2" },
+};
+
+export const buyerIdSchema = z
+  .object({
+    scheme: z
+      .enum(BUYER_ID_SCHEMES, { errorMap: () => ({ message: `buyerId.scheme must be one of: ${BUYER_ID_SCHEMES.join(", ")}.` }) })
+      .openapi({
+        description:
+          "CRN commercial registration, 700 unified number, NAT national ID, IQA iqama, MOM MOMRAH licence, MLS MHRSD licence, SAG MISA licence, GCC GCC ID, PAS passport, OTH other.",
+        example: "CRN",
+      }),
+    value: z
+      .string({ required_error: "buyerId.value is required." })
+      .trim()
+      .min(1, { message: "buyerId.value cannot be empty." })
+      .max(50, { message: "buyerId.value must be at most 50 characters long." })
+      .regex(/^[A-Za-z0-9-]+$/, { message: "buyerId.value may only contain letters, digits and hyphens." })
+      .transform((value) => value.toUpperCase())
+      .openapi({
+        description:
+          "CRN: 10 digits. 700: 10 digits starting with 7. NAT: 10 digits starting with 1. IQA: 10 digits starting with 2. Others: up to 50 letters, digits or hyphens. Stored uppercase.",
+        example: "1010123456",
+      }),
+  })
+  .strict({ message: "Unknown buyerId field. Only scheme and value are accepted." })
+  .superRefine((buyerId, ctx) => {
+    const format = BUYER_ID_FORMATS[buyerId.scheme];
+    if (format && typeof buyerId.value === "string" && !format.pattern.test(buyerId.value)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["value"], message: `A ${buyerId.scheme} buyerId must be ${format.rule}.` });
+    }
+  })
+  .openapi("CustomerBuyerId", {
+    description:
+      "Saudi Arabia only: how a buyer **without a VAT number** is identified on a ZATCA tax invoice. A customer never has both a `taxRegistrationNumber` and a `buyerId`.",
+  });
+
+/** A customer is identified by a VAT number or a buyer ID, never both in one request. */
+function oneBuyerIdentity(body: { taxRegistrationNumber?: string | null; buyerId?: unknown }, ctx: z.RefinementCtx) {
+  if (body.taxRegistrationNumber && body.buyerId) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["buyerId"],
+      message: "A customer with a taxRegistrationNumber has no buyerId: send buyerId only when there is no VAT number.",
+    });
+  }
+}
 
 const customerFields = {
   name: nameField,
@@ -80,10 +164,16 @@ const customerFields = {
     ].join("\n\n"),
     example: "220000555500003",
   }),
+  buyerId: buyerIdSchema.nullable().optional().openapi({
+    description: [
+      "Saudi Arabia only (400 elsewhere): the buyer's ID for a ZATCA tax invoice when they have **no VAT number**. null clears it.",
+      "Sent together with a `taxRegistrationNumber` it is a 400. Setting a `taxRegistrationNumber` on an update clears a stored `buyerId`; setting a `buyerId` on a customer that has a VAT number is a 400 unless the same update sets `taxRegistrationNumber: null`.",
+    ].join("\n\n"),
+  }),
   notes: optionalText("Notes", 500, "Prefers WhatsApp receipts.").nullable().optional(),
 };
 
-const FIELD_LIST = "name, phone, email, address, taxRegistrationNumber, notes";
+const FIELD_LIST = "name, phone, email, address, taxRegistrationNumber, buyerId, notes";
 
 export const createCustomerSchema = z
   .object({
@@ -91,6 +181,7 @@ export const createCustomerSchema = z
     isActive: z.boolean().optional().openapi({ description: "Defaults to true.", example: true }),
   })
   .strict({ message: `Unknown field. Only ${FIELD_LIST} and isActive are accepted.` })
+  .superRefine(oneBuyerIdentity)
   .openapi("CreateCustomerInput");
 
 export const updateCustomerSchema = z
@@ -106,6 +197,7 @@ export const updateCustomerSchema = z
   })
   .strict({ message: `Unknown field. Only ${FIELD_LIST} and isActive can be updated.` })
   .refine((body) => Object.keys(body).length > 0, { message: "At least one field must be provided." })
+  .superRefine(oneBuyerIdentity)
   .openapi("UpdateCustomerInput");
 
 /**

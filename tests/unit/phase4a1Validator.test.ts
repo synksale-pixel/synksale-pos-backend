@@ -87,7 +87,7 @@ describe("store fields", () => {
 
   it("stateCode is only for India", () => {
     const bahrain = { ...base, countryCode: "BH", timezone: "Asia/Bahrain" };
-    expect(issues(createStoreSchema.safeParse(bahrain))).toEqual(["address.stateCode: stateCode is only for stores in India."]);
+    expect(issues(createStoreSchema.safeParse(bahrain))).toEqual(["address.stateCode: stateCode is only for stores in India (GST state code) and the UAE (emirate)."]);
     expect(issues(updateStoreSchema.safeParse({ address: { stateCode: "30" } }))).toEqual([]);
     expect(issues(updateStoreSchema.safeParse({ address: { stateCode: "3" } }))[0]).toMatch(/two-digit GST state code/);
   });
