@@ -15,6 +15,16 @@ export interface ICustomerAddress {
   city: string | null;
   state: string | null;
   postalCode: string | null;
+  /** Saudi national address: building number and additional number (4 digits each). */
+  buildingNumber: string | null;
+  additionalNumber: string | null;
+  district: string | null;
+}
+
+/** Saudi Arabia: how a buyer with no VAT number is identified on a ZATCA invoice. */
+export interface ICustomerBuyerId {
+  scheme: string;
+  value: string;
 }
 
 export interface ICustomer {
@@ -36,6 +46,8 @@ export interface ICustomer {
   taxRegistrationNumber: string | null;
   /** India only: the GSTIN's first two digits. Set by the service. */
   stateCode: string | null;
+  /** Saudi Arabia only; never together with a taxRegistrationNumber. */
+  buyerId: ICustomerBuyerId | null;
   notes: string | null;
   isActive: boolean;
   /** Sales to this customer (incremented from 4c). Delete requires 0. */
@@ -62,6 +74,17 @@ const addressSchema = new Schema<ICustomerAddress>(
     city: nullableText,
     state: nullableText,
     postalCode: nullableText,
+    buildingNumber: nullableText,
+    additionalNumber: nullableText,
+    district: nullableText,
+  },
+  { _id: false }
+);
+
+const buyerIdSchema = new Schema<ICustomerBuyerId>(
+  {
+    scheme: { type: String, required: true },
+    value: { type: String, required: true },
   },
   { _id: false }
 );
@@ -81,6 +104,7 @@ const customerSchema = new Schema<ICustomer, CustomerModel>(
     address: { type: addressSchema, default: () => ({}) },
     taxRegistrationNumber: nullableText,
     stateCode: { type: String, default: null },
+    buyerId: { type: buyerIdSchema, default: null },
     notes: nullableText,
     isActive: { type: Boolean, default: true },
     saleCount: { type: Number, default: 0, min: 0 },

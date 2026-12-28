@@ -18,7 +18,7 @@ const tags = ["Stores"];
 
 const PHASE_4A1_NOTE = [
   "**Receipt identity (Phase 4a-1):** `legalName`, `legalNameAr`, `taxRegistrationNumber`, `phone`, `email`, `invoicePrefix`, `receipt.headerText` / `receipt.footerText` and `address.stateCode`. All optional; null clears one (except `invoicePrefix`).",
-  "- A store in India needs `address.stateCode` (two-digit GST state code, printed as the place of supply; 400 on `address.stateCode` when missing, also on an update of an older Indian store that has none yet); other countries must not send it.",
+  "- A store in India needs `address.stateCode` (two-digit GST state code, printed as the place of supply; 400 on `address.stateCode` when missing, also on an update of an older Indian store that has none yet). A UAE store may send its emirate (`AZ`, `DU`, `SH`, `AJ`, `UQ`, `RK`, `FU`) for the VAT201 boxes 1a-1g; optional. Other countries must not send it.",
   "- `taxRegistrationNumber` is checked against the store's country: IN a valid GSTIN (with check character) starting with the store's stateCode; SA 15 digits starting and ending with 3; AE/BH 15 digits; elsewhere 5-20 letters/digits. null uses the organization's.",
   "- An Indian store in a different state from the organization's GSTIN must have its own GSTIN (400 on `taxRegistrationNumber`): a GSTIN is per state.",
   "- `invoicePrefix` (1-5 letters/digits, stored uppercase) is unique in the organization (409 `INVOICE_PREFIX_TAKEN`), required before the store's first sale, and fixed once it has one (409 `INVOICE_PREFIX_LOCKED`).",

@@ -20,7 +20,7 @@ import { ApiError } from "../utils/ApiError";
 import { taxIdProblem } from "../utils/taxId";
 import { logger } from "../config/logger.config";
 import { getRequestContext, runWithStoreContext } from "../utils/requestContext";
-import type { CreateStoreInput, UpdateStoreInput } from "../validators/store.validator";
+import { stateCodeProblem, type CreateStoreInput, type UpdateStoreInput } from "../validators/store.validator";
 import { formatMoney, parseMoney } from "../utils/money";
 import { getCurrency } from "../config/currencies.config";
 
@@ -95,7 +95,8 @@ interface TaxIdentity {
 
 /**
  * Country rules that need the stored store and the organization, not just the request body:
- * - a store in India needs its GST state code; other stores must not have one;
+ * - a store in India needs its GST state code; a UAE store may have its emirate; other stores
+ *   must not have one;
  * - the store's own TRN fits its country (an Indian GSTIN starts with the store's state code);
  * - an Indian store using the organization's GSTIN must be in that GSTIN's state.
  */
@@ -104,9 +105,8 @@ function assertTaxIdentity(identity: TaxIdentity, org: OrgIdentity) {
   if (countryCode === "IN" && !stateCode) {
     throw ApiError.invalidField("address.stateCode", "A store in India needs its two-digit GST state code (e.g. 29 for Karnataka).");
   }
-  if (countryCode !== "IN" && stateCode) {
-    throw ApiError.invalidField("address.stateCode", "stateCode is only for stores in India.");
-  }
+  const stateProblem = stateCodeProblem(countryCode, stateCode);
+  if (stateProblem) throw ApiError.invalidField("address.stateCode", stateProblem);
   if (own) {
     const problem = taxIdProblem(countryCode, own);
     if (problem) throw ApiError.invalidField("taxRegistrationNumber", problem);
@@ -307,8 +307,8 @@ export async function updateStore(
   // ---- Tax identity: country, state code and TRN as they will be after this update ----
   const countryCode = input.countryCode ?? store.countryCode ?? null;
   let stateCode = input.address?.stateCode !== undefined ? input.address.stateCode : (store.address?.stateCode ?? null);
-  if (countryCode !== "IN" && stateCode && input.address?.stateCode === undefined) {
-    // Moved out of India (only possible for a store created before countryCode existed).
+  if (stateCode && input.address?.stateCode === undefined && stateCodeProblem(countryCode, stateCode)) {
+    // Moved to a country the code does not fit (only possible for a store created before countryCode existed).
     stateCode = null;
     $set["address.stateCode"] = null;
   }

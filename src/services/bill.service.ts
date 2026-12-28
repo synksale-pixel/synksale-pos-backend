@@ -17,7 +17,7 @@
  */
 
 import mongoose from "mongoose";
-import { Bill, BillDocument, IBillLine, billDueMinor } from "../models/bill.model";
+import { Bill, BillDocument, IBillInputTax, IBillLine, billDueMinor } from "../models/bill.model";
 import { VendorPayment } from "../models/vendorPayment.model";
 import { DebitNote } from "../models/debitNote.model";
 import { GoodsReceipt, GoodsReceiptDocument, IGoodsReceiptLine, billableMilli } from "../models/goodsReceipt.model";
@@ -34,7 +34,7 @@ import { applyRate, formatMoney, multiplyMoney, parseMoney, sumMoney } from "../
 import { fromMilli, toMilli } from "../utils/quantity";
 import { resolvePaging, buildPaginationMeta } from "../utils/pagination";
 import { logger } from "../config/logger.config";
-import { getCurrency } from "../config/currencies.config";
+import { getCountryForCurrency, getCurrency } from "../config/currencies.config";
 import { unitAllowsDecimal } from "../config/units.config";
 import { catalogRefs, storeRefs, userRefs, CatalogRefs, StoreRef, UserRef } from "./stock.service";
 import { lineTax, taxRatesFor, todayIn } from "./purchaseOrder.service";
@@ -63,6 +63,8 @@ export interface BillSettings {
   vatInCost: boolean;
   /** Today in the organization's timezone (YYYY-MM-DD). */
   today: string;
+  /** The organization's country, from its currency (UAE-only input tax rules). */
+  countryCode: string | null;
 }
 
 export async function billSettings(organizationId: string): Promise<BillSettings> {
@@ -74,6 +76,7 @@ export async function billSettings(organizationId: string): Promise<BillSettings
     decimals: getCurrency(organization.settings.currency).decimals,
     vatInCost: !organization.taxRegistrationNumber,
     today: todayIn(organization.settings.timezone || "UTC"),
+    countryCode: getCountryForCurrency(organization.settings.currency)?.code ?? null,
   };
 }
 
@@ -145,6 +148,41 @@ function parseVatAdjustment(text: string | undefined, decimals: number): number 
   }
   if (Math.abs(minor) > MAX_VAT_ADJUSTMENT_MINOR) throw vatAdjustmentTooLarge(decimals);
   return minor;
+}
+
+/** The stored input tax from validated input; customs VAT must fit the currency. */
+function parseInputTax(input: CreateBillInput["inputTax"], settings: BillSettings): IBillInputTax | null {
+  if (!input) return null;
+  if (input.customsVatDeferred && settings.countryCode !== "AE") {
+    throw validationError("inputTax.customsVatDeferred", "Deferred import VAT is only for organizations in the UAE.");
+  }
+  if (input.customsDate !== undefined && input.customsDate > settings.today) {
+    throw validationError("inputTax.customsDate", "inputTax.customsDate cannot be in the future.");
+  }
+  return {
+    recoverable: input.recoverable,
+    nonRecoverableReason: input.nonRecoverableReason ?? null,
+    supplyKind: input.supplyKind ?? null,
+    reverseCharge: input.reverseCharge ?? input.supplyKind === "services",
+    customsDeclarationNumber: input.customsDeclarationNumber ?? null,
+    customsDate: input.customsDate ?? null,
+    customsVatMinor: input.customsVat === undefined ? null : parseMoney(input.customsVat, settings.decimals, "inputTax.customsVat"),
+    customsVatDeferred: input.customsVatDeferred ?? false,
+  };
+}
+
+function inputTaxView(tax: IBillInputTax | null | undefined, decimals: number) {
+  if (!tax) return null;
+  return {
+    recoverable: tax.recoverable,
+    nonRecoverableReason: tax.nonRecoverableReason ?? null,
+    supplyKind: tax.supplyKind ?? null,
+    reverseCharge: tax.reverseCharge ?? false,
+    customsDeclarationNumber: tax.customsDeclarationNumber ?? null,
+    customsDate: tax.customsDate ?? null,
+    customsVat: tax.customsVatMinor === null || tax.customsVatMinor === undefined ? null : formatMoney(tax.customsVatMinor, decimals),
+    customsVatDeferred: tax.customsVatDeferred ?? false,
+  };
 }
 
 const wholeUnitError = (index: number, unit: string): ApiErrorDetail => {
@@ -236,6 +274,7 @@ function billCoreView(ctx: BillViewContext, bill: BillDocument) {
     balanceDue: money(bill.status === "void" ? 0 : Math.max(0, billDueMinor(bill))),
     credited: money(bill.creditedMinor ?? 0),
     costVariance: money(bill.costVarianceMinor),
+    inputTax: inputTaxView(bill.inputTax, ctx.decimals),
     version: bill.version,
     createdBy: userRef(ctx, bill.createdBy),
     createdAt: bill.createdAt,
@@ -742,6 +781,7 @@ export async function createBill(organizationId: string, input: CreateBillInput,
   );
   if (missing.length > 0) throw collected(400, missing);
   const vatAdjustmentMinor = parseVatAdjustment(input.vatAdjustment, settings.decimals);
+  const inputTax = parseInputTax(input.inputTax, settings);
 
   const billDate = input.billDate ?? settings.today;
   if (billDate > settings.today) throw validationError("billDate", "billDate cannot be in the future.");
@@ -828,6 +868,7 @@ export async function createBill(organizationId: string, input: CreateBillInput,
           paidMinor: 0,
           creditedMinor: 0,
           costVarianceMinor: sumMoney(lines.map((line) => line.costVarianceMinor)),
+          inputTax,
           version: 1,
           createdBy: actor,
           voided: null,

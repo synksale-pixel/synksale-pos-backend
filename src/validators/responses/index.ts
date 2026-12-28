@@ -507,7 +507,7 @@ export const StoreSchema = z
       country: z.string().openapi({ example: "India" }),
       postalCode: z.string().openapi({ example: "560038" }),
       stateCode: z.string().nullable().openapi({
-        description: "India only: two-digit GST state code (place of supply). null elsewhere.",
+        description: "India: two-digit GST state code (place of supply). UAE: emirate code (AZ, DU, SH, AJ, UQ, RK, FU), or null when not set. null elsewhere.",
         example: "29",
       }),
     }),
@@ -1397,6 +1397,30 @@ const statusEventOf = (description: string) =>
     .nullable()
     .openapi({ description });
 
+const BillInputTaxSchema = z
+  .object({
+    recoverable: z.boolean().openapi({ example: true }),
+    nonRecoverableReason: z.string().nullable().openapi({
+      description:
+        "Set when `recoverable` is false: entertainment, personal_use, motor_vehicle, blocked_credit, exempt_use, no_tax_invoice or other. Open-ended.",
+      example: null as unknown as string,
+    }),
+    supplyKind: z.string().nullable().openapi({
+      description: "null for a domestic purchase; `services` (imported services) or `import_goods`. Open-ended.",
+      example: "import_goods",
+    }),
+    reverseCharge: z.boolean().openapi({ description: "Always true for `services`; true for `import_goods` only when deferred.", example: false }),
+    customsDeclarationNumber: z.string().nullable().openapi({ example: "101-26-0045123" }),
+    customsDate: z.string().nullable().openapi({ example: "2026-12-14" }),
+    customsVat: money("125.000", "VAT paid at customs; null when not entered or deferred.").nullable(),
+    customsVatDeferred: z.boolean().openapi({ description: "UAE: import VAT deferred to the VAT return.", example: false }),
+  })
+  .nullable()
+  .openapi("BillInputTax", {
+    description:
+      "How the bill's VAT goes on the VAT return, as entered (Tax Step 1). null when not entered, and on bills posted before it. Never changes `total` or `balanceDue`.",
+  });
+
 const billCore = {
   id: objectId("665f1c2e8a4b3c0012ab3e00"),
   number: z.string().openapi({
@@ -1428,6 +1452,7 @@ const billCore = {
     "1.200",
     "Sum of the goods lines' `costVariance`: how much more (or, negative, less) the bill costs than the receipts put into stock. Stock is not revalued; kept for purchase-price-variance reporting."
   ),
+  inputTax: BillInputTaxSchema,
   version: z.number().int().openapi({
     description: "Goes up by one on every change (each payment allocated or voided, and a void). Send it back when voiding.",
     example: 2,
@@ -1921,6 +1946,16 @@ export const RegisterListDataSchema = z
   })
   .openapi("RegisterListData");
 
+const BuyerIdSchema = z
+  .object({
+    scheme: z.string().openapi({ description: "CRN, 700, NAT, IQA, MOM, MLS, SAG, GCC, PAS or OTH.", example: "CRN" }),
+    value: z.string().openapi({ example: "1010123456" }),
+  })
+  .nullable()
+  .openapi("BuyerId", {
+    description: "Saudi Arabia: the buyer's ID for a ZATCA invoice when they have no VAT number. null otherwise.",
+  });
+
 export const CustomerSchema = z
   .object({
     _id: objectId("665f1c2e8a4b3c0012ab4300"),
@@ -1936,6 +1971,9 @@ export const CustomerSchema = z
         city: z.string().nullable().openapi({ example: "Manama" }),
         state: z.string().nullable().openapi({ example: "Capital Governorate" }),
         postalCode: z.string().nullable().openapi({ example: "317" }),
+        buildingNumber: z.string().nullable().openapi({ description: "Saudi national address (4 digits).", example: null as unknown as string }),
+        additionalNumber: z.string().nullable().openapi({ description: "Saudi national address (4 digits).", example: null as unknown as string }),
+        district: z.string().nullable().openapi({ example: null as unknown as string }),
       })
       .openapi({ description: "Always present; unset fields are null." }),
     taxRegistrationNumber: z.string().nullable().openapi({
@@ -1947,6 +1985,7 @@ export const CustomerSchema = z
         "India only: the GST state code from the GSTIN's first two digits. null without a GSTIN and outside India. Read-only. From 4c, a full tax invoice for a GSTIN from another state than the store is refused (IGST is not supported yet).",
       example: null as unknown as string,
     }),
+    buyerId: BuyerIdSchema,
     notes: z.string().nullable().openapi({ example: "Prefers WhatsApp receipts." }),
     isActive: z.boolean().openapi({ example: true }),
     saleCount: z.number().int().openapi({
@@ -2427,6 +2466,7 @@ const SaleCustomerSnapshotSchema = z
     phone: z.string().nullable().openapi({ example: "+973 3600 1234" }),
     taxRegistrationNumber: z.string().nullable().openapi({ example: "220000555500003" }),
     stateCode: z.string().nullable().openapi({ description: "India: the customer's GST state.", example: null as unknown as string }),
+    buyerId: BuyerIdSchema,
     address: z.record(z.unknown()).nullable().openapi({ description: "As stored on the customer; printed on a full tax invoice." }),
   })
   .openapi("SaleCustomer", { description: "The customer as they were at the sale (a later edit does not change a reprint)." });

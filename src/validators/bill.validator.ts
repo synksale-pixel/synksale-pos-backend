@@ -18,6 +18,9 @@
  * - A payment pays one vendor and is split across one or more of its open bills; partial
  *   payments are fine, overpayment and advances are not (v1).
  * - Creating and voiding need an `Idempotency-Key` header; voids also send the `version` loaded.
+ * - `inputTax` (Tax Step 1) says how the bill's VAT goes on the VAT return: recoverable or not
+ *   (and why), and whether it is an import of services (reverse charge) or of goods (customs
+ *   VAT). It is stored as sent and never changes the bill's total or what is owed.
  */
 
 import "../config/openapi.registry"; // must load first: enables .openapi() on Zod
@@ -146,10 +149,124 @@ export const billLineSchema = z
   .openapi("BillLineInput");
 
 // ==========================================
+// Input tax (Tax Step 1)
+// ==========================================
+
+/** Why a bill's VAT cannot be claimed back. */
+export const NON_RECOVERABLE_REASONS = [
+  "entertainment",
+  "personal_use",
+  "motor_vehicle",
+  "blocked_credit",
+  "exempt_use",
+  "no_tax_invoice",
+  "other",
+] as const;
+export type NonRecoverableReason = (typeof NON_RECOVERABLE_REASONS)[number];
+
+/** Imports: services from abroad (reverse charge) or goods through customs. Absent: a domestic purchase. */
+export const INPUT_TAX_SUPPLY_KINDS = ["services", "import_goods"] as const;
+export type InputTaxSupplyKind = (typeof INPUT_TAX_SUPPLY_KINDS)[number];
+
+const INPUT_TAX_FIELDS =
+  "recoverable, nonRecoverableReason, reverseCharge, supplyKind, customsDeclarationNumber, customsDate, customsVat and customsVatDeferred";
+
+export const inputTaxSchema = z
+  .object({
+    recoverable: z
+      .boolean({ required_error: "inputTax.recoverable is required.", invalid_type_error: "inputTax.recoverable must be true or false." })
+      .openapi({ description: "true: the VAT is claimed back on the VAT return. false: it is a cost; say why in `nonRecoverableReason`.", example: true }),
+    nonRecoverableReason: z
+      .enum(NON_RECOVERABLE_REASONS, {
+        errorMap: () => ({ message: `inputTax.nonRecoverableReason must be one of: ${NON_RECOVERABLE_REASONS.join(", ")}.` }),
+      })
+      .optional()
+      .openapi({ description: "Required when `recoverable` is false; not sent when it is true.", example: "entertainment" }),
+    supplyKind: z
+      .enum(INPUT_TAX_SUPPLY_KINDS, {
+        errorMap: () => ({ message: `inputTax.supplyKind must be one of: ${INPUT_TAX_SUPPLY_KINDS.join(", ")}.` }),
+      })
+      .optional()
+      .openapi({
+        description:
+          "Omit for a domestic purchase. `services`: services bought from abroad (reverse charge). `import_goods`: goods imported through customs.",
+        example: "import_goods",
+      }),
+    reverseCharge: z
+      .boolean({ invalid_type_error: "inputTax.reverseCharge must be true or false." })
+      .optional()
+      .openapi({
+        description:
+          "Whether the buyer accounts for the VAT itself. Must be true for `services`. For `import_goods` it is false (VAT paid at customs), or true only with `customsVatDeferred` (UAE). Not sent, or false, for a domestic purchase.",
+        example: false,
+      }),
+    customsDeclarationNumber: optionalText("inputTax.customsDeclarationNumber", 50)
+      .optional()
+      .openapi({ description: "`import_goods` only: the customs declaration number.", example: "101-26-0045123" }),
+    customsDate: dateField("inputTax.customsDate")
+      .optional()
+      .openapi({ description: "`import_goods` only: the customs declaration date (YYYY-MM-DD). Not in the future.", example: "2026-12-14" }),
+    customsVat: moneyField("`import_goods` without deferral only: the VAT paid at customs, in the organization's currency.", "125.000").optional(),
+    customsVatDeferred: z
+      .literal(true, { errorMap: () => ({ message: "inputTax.customsVatDeferred can only be true; omit it otherwise." }) })
+      .optional()
+      .openapi({
+        description:
+          "UAE only, `import_goods` only: import VAT deferred to the VAT return (sent with `reverseCharge: true` and no `customsVat`).",
+        example: true,
+      }),
+  })
+  .strict({ message: `Unknown inputTax field. Only ${INPUT_TAX_FIELDS} are accepted.` })
+  .superRefine((tax, ctx) => {
+    const issue = (field: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message });
+
+    if (tax.recoverable === false && tax.nonRecoverableReason === undefined) {
+      issue("nonRecoverableReason", "inputTax.nonRecoverableReason is required when recoverable is false.");
+    }
+    if (tax.recoverable === true && tax.nonRecoverableReason !== undefined) {
+      issue("nonRecoverableReason", "inputTax.nonRecoverableReason is only sent when recoverable is false.");
+    }
+
+    const imported = tax.supplyKind === "import_goods";
+    if (!imported) {
+      for (const field of ["customsDeclarationNumber", "customsDate", "customsVat", "customsVatDeferred"] as const) {
+        if (tax[field] !== undefined) issue(field, `inputTax.${field} is only for supplyKind import_goods.`);
+      }
+    }
+
+    if (tax.supplyKind === "services" && tax.reverseCharge === false) {
+      issue("reverseCharge", "Services bought from abroad are always reverse charge: send reverseCharge true.");
+    }
+    if (tax.supplyKind === undefined && tax.reverseCharge === true) {
+      issue("reverseCharge", "reverseCharge needs a supplyKind: services or import_goods. Domestic reverse charge is not supported yet.");
+    }
+    if (imported) {
+      if (tax.customsVatDeferred && tax.reverseCharge !== true) {
+        issue("reverseCharge", "Deferred import VAT (customsVatDeferred) is accounted for by reverse charge: send reverseCharge true.");
+      }
+      if (tax.reverseCharge === true && !tax.customsVatDeferred) {
+        issue("customsVatDeferred", "Imported goods are reverse charge only when the import VAT is deferred: send customsVatDeferred true (UAE), or reverseCharge false.");
+      }
+      if (tax.customsVatDeferred && tax.customsVat !== undefined) {
+        issue("customsVat", "Deferred import VAT is not paid at customs: do not send customsVat.");
+      }
+    }
+  })
+  .openapi("BillInputTaxInput", {
+    description: [
+      "How this bill's VAT goes on the VAT return. Optional; stored as sent and returned on the bill. It never changes the bill's total or `balanceDue`: reverse charge and customs VAT are not owed to the vendor.",
+      "- Domestic: `{ recoverable: true }` or `{ recoverable: false, nonRecoverableReason }`.",
+      "- Services from abroad: `{ recoverable, reverseCharge: true, supplyKind: \"services\" }`.",
+      "- Imported goods: `{ recoverable, reverseCharge: false, supplyKind: \"import_goods\", customsDeclarationNumber?, customsDate?, customsVat? }`.",
+      "- UAE deferred import VAT: `{ recoverable, reverseCharge: true, supplyKind: \"import_goods\", customsDeclarationNumber?, customsDate?, customsVatDeferred: true }`.",
+    ].join("\n"),
+  });
+
+// ==========================================
 // Create bill
 // ==========================================
 
-const BILL_FIELDS = "vendorId, vendorInvoiceNumber, billDate, dueDate, vatAdjustment, notes and lines";
+const BILL_FIELDS = "vendorId, vendorInvoiceNumber, billDate, dueDate, vatAdjustment, inputTax, notes and lines";
 
 export const createBillSchema = z
   .object({
@@ -178,6 +295,7 @@ export const createBillSchema = z
       `Optional rounding correction added to the bill's VAT, so the total matches the invoice when the vendor rounded VAT on the total. At most ${MAX_VAT_ADJUSTMENT_MINOR} of the currency's smallest unit either way (0.005 BHD, 0.05 AED).`,
       "-0.002"
     ).optional(),
+    inputTax: inputTaxSchema.optional(),
     notes: optionalText("notes", 1000).optional().openapi({ example: "October statement, two deliveries." }),
     lines: z
       .array(billLineSchema)

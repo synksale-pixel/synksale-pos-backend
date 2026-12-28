@@ -23,7 +23,14 @@ import { tenantScopePlugin } from "./plugins/tenantScope.plugin";
 import { IPurchaseOrderLineTax, IPurchaseOrderVendorSnapshot, IStatusEvent } from "./purchaseOrder.model";
 import { TAX_PREFERENCES } from "./product.model";
 import { VAT_TREATMENTS } from "./vendor.model";
-import { BILL_STATUSES, BillStatus } from "../validators/bill.validator";
+import {
+  BILL_STATUSES,
+  BillStatus,
+  INPUT_TAX_SUPPLY_KINDS,
+  InputTaxSupplyKind,
+  NON_RECOVERABLE_REASONS,
+  NonRecoverableReason,
+} from "../validators/bill.validator";
 
 export const BILL_LINE_KINDS = ["goods", "service"] as const;
 export type BillLineKind = (typeof BILL_LINE_KINDS)[number];
@@ -58,6 +65,26 @@ export interface IBillLine extends IPurchaseOrderLineTax {
   note: string | null;
 }
 
+/**
+ * How the bill's VAT goes on the VAT return (Tax Step 1), as entered. Never changes the bill's
+ * total: reverse charge VAT and customs VAT are not owed to the vendor.
+ */
+export interface IBillInputTax {
+  recoverable: boolean;
+  /** Set only when recoverable is false. */
+  nonRecoverableReason: NonRecoverableReason | null;
+  /** null: a domestic purchase. */
+  supplyKind: InputTaxSupplyKind | null;
+  reverseCharge: boolean;
+  /** import_goods only. */
+  customsDeclarationNumber: string | null;
+  customsDate: string | null;
+  /** VAT paid at customs, minor units; null when not entered or deferred. */
+  customsVatMinor: number | null;
+  /** UAE: import VAT deferred to the VAT return. */
+  customsVatDeferred: boolean;
+}
+
 /** What a bill still owes (bills posted before 3e have no credit stored). */
 export const billDueMinor = (bill: Pick<IBill, "totalMinor" | "paidMinor" | "creditedMinor">): number =>
   bill.totalMinor - bill.paidMinor - (bill.creditedMinor ?? 0);
@@ -88,6 +115,8 @@ export interface IBill {
   /** Debit note credit applied to this bill (VAT included). */
   creditedMinor: number;
   costVarianceMinor: number;
+  /** null when not entered (and on bills posted before Tax Step 1). */
+  inputTax: IBillInputTax | null;
   version: number;
   createdBy: mongoose.Types.ObjectId;
   voided: IStatusEvent | null;
@@ -154,6 +183,25 @@ const vendorSnapshotSchema = new Schema<IPurchaseOrderVendorSnapshot>(
   { _id: false }
 );
 
+const inputTaxSchema = new Schema<IBillInputTax>(
+  {
+    recoverable: { type: Boolean, required: true },
+    nonRecoverableReason: { type: String, enum: [...NON_RECOVERABLE_REASONS, null], default: null },
+    supplyKind: { type: String, enum: [...INPUT_TAX_SUPPLY_KINDS, null], default: null },
+    reverseCharge: { type: Boolean, required: true, default: false },
+    customsDeclarationNumber: { type: String, default: null },
+    customsDate: { type: String, default: null },
+    customsVatMinor: {
+      type: Number,
+      default: null,
+      min: 0,
+      validate: { validator: (value: number | null) => value === null || Number.isSafeInteger(value), message: "must be a whole number" },
+    },
+    customsVatDeferred: { type: Boolean, required: true, default: false },
+  },
+  { _id: false }
+);
+
 const billSchema = new Schema<IBill, BillModel>(
   {
     number: { type: String, required: true },
@@ -175,6 +223,7 @@ const billSchema = new Schema<IBill, BillModel>(
     paidMinor: { type: Number, required: true, default: 0, min: 0, validate: integer },
     creditedMinor: { type: Number, default: 0, min: 0, validate: integer },
     costVarianceMinor: { type: Number, required: true, default: 0, validate: integer },
+    inputTax: { type: inputTaxSchema, default: null },
     version: { type: Number, required: true, default: 1 },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
     voided: { type: statusEventSchema, default: null },

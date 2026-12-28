@@ -41,7 +41,7 @@ export interface ListCustomersInput {
 
 type PhoneCountry = Pick<CountryDefinition, "code" | "callingCode" | "nationalNumberLength" | "trunkZero">;
 
-const ADDRESS_FIELDS = ["line1", "line2", "city", "state", "postalCode"] as const;
+const ADDRESS_FIELDS = ["line1", "line2", "city", "state", "postalCode", "buildingNumber", "additionalNumber", "district"] as const;
 
 /** Suggestions the lookup returns besides the exact match. */
 const LOOKUP_SUGGESTIONS = 4;
@@ -132,6 +132,27 @@ function trnProblem(country: PhoneCountry, trn: string | null | undefined): stri
   return trn ? taxIdProblem(country.code || null, trn) : null;
 }
 
+type SaudiFields = Pick<CreateCustomerInput, "address" | "buyerId">;
+
+/** The first Saudi-only field sent (not null) by an organization outside Saudi Arabia, or null. */
+function saudiOnlyProblem(country: PhoneCountry, input: SaudiFields): ApiErrorDetail | null {
+  if (country.code === "SA") return null;
+  const sent = [
+    input.address?.buildingNumber ? "address.buildingNumber" : null,
+    input.address?.additionalNumber ? "address.additionalNumber" : null,
+    input.buyerId ? "buyerId" : null,
+  ].find(Boolean);
+  return sent ? { field: sent, code: "VALIDATION_FAILED", message: `${sent} is only for organizations in Saudi Arabia.` } : null;
+}
+
+function assertSaudiFields(country: PhoneCountry, input: SaudiFields) {
+  const problem = saudiOnlyProblem(country, input);
+  if (problem) throw ApiError.invalidField(problem.field!, problem.message!);
+}
+
+const buyerIdView = (buyerId: { scheme: string; value: string } | null | undefined) =>
+  buyerId ? { scheme: buyerId.scheme, value: buyerId.value } : null;
+
 /** India only: the GST state code from the GSTIN's first two digits. */
 function stateCodeFor(country: PhoneCountry, trn: string | null): string | null {
   return country.code === "IN" && trn ? trn.slice(0, 2) : null;
@@ -148,6 +169,7 @@ function toView(customer: CustomerDocument, decimals: number) {
     address: Object.fromEntries(ADDRESS_FIELDS.map((field) => [field, customer.address?.[field] ?? null])),
     taxRegistrationNumber: customer.taxRegistrationNumber ?? null,
     stateCode: customer.stateCode ?? null,
+    buyerId: buyerIdView(customer.buyerId),
     notes: customer.notes ?? null,
     isActive: customer.isActive,
     saleCount: customer.saleCount ?? 0,
@@ -170,6 +192,7 @@ function buildCustomer(organizationId: string, country: PhoneCountry, input: Cre
     address: Object.fromEntries(ADDRESS_FIELDS.map((field) => [field, input.address?.[field] ?? null])),
     taxRegistrationNumber,
     stateCode: stateCodeFor(country, taxRegistrationNumber),
+    buyerId: buyerIdView(input.buyerId),
     notes: input.notes ?? null,
     isActive: input.isActive ?? true,
   });
@@ -276,6 +299,7 @@ export async function createCustomer(organizationId: string, input: CreateCustom
   const country = await organizationCountry(organizationId);
   const problem = trnProblem(country, input.taxRegistrationNumber);
   if (problem) throw ApiError.invalidField("taxRegistrationNumber", problem);
+  assertSaudiFields(country, input);
 
   const customer = buildCustomer(organizationId, country, input);
   const existing = await findByPhoneKey(organizationId, customer.phoneKey);
@@ -297,7 +321,9 @@ export async function createCustomer(organizationId: string, input: CreateCustom
 
 /**
  * Applies the sent fields; null clears an optional one and `address` merges field by field.
- * A changed phone is checked for duplicates like a create.
+ * A changed phone is checked for duplicates like a create. A customer has a VAT number or a
+ * buyer ID, never both: setting a VAT number clears the buyer ID, and a buyer ID for a customer
+ * who keeps their VAT number is refused.
  */
 export async function updateCustomer(organizationId: string, customerId: string, input: UpdateCustomerInput, actorUserId: string) {
   const customer = await findCustomerOrThrow(organizationId, customerId);
@@ -305,6 +331,14 @@ export async function updateCustomer(organizationId: string, customerId: string,
 
   const problem = trnProblem(country, input.taxRegistrationNumber);
   if (problem) throw ApiError.invalidField("taxRegistrationNumber", problem);
+  assertSaudiFields(country, input);
+  const keepsVatNumber = input.taxRegistrationNumber === undefined && Boolean(customer.taxRegistrationNumber);
+  if (input.buyerId && keepsVatNumber) {
+    throw ApiError.invalidField(
+      "buyerId",
+      "This customer has a taxRegistrationNumber, so it has no buyerId. Send taxRegistrationNumber: null in the same update to replace it with a buyerId."
+    );
+  }
 
   if (input.phone !== undefined) {
     const key = phoneKey(input.phone, country);
@@ -326,7 +360,10 @@ export async function updateCustomer(organizationId: string, customerId: string,
   if (input.taxRegistrationNumber !== undefined) {
     customer.taxRegistrationNumber = input.taxRegistrationNumber;
     customer.stateCode = stateCodeFor(country, input.taxRegistrationNumber);
+    // A VAT number replaces the buyer ID (ZATCA identifies a buyer by one or the other).
+    if (input.taxRegistrationNumber) customer.buyerId = null;
   }
+  if (input.buyerId !== undefined) customer.buyerId = buyerIdView(input.buyerId);
   if (input.address === null) {
     for (const field of ADDRESS_FIELDS) customer.set(`address.${field}`, null);
   } else if (input.address) {
@@ -408,6 +445,11 @@ export async function importCustomers(organizationId: string, rows: Record<strin
     const problem = trnProblem(country, parsed.data.taxRegistrationNumber);
     if (problem) {
       results[index].errors = [{ field: "taxRegistrationNumber", code: "VALIDATION_FAILED", message: problem }];
+      return;
+    }
+    const saudiProblem = saudiOnlyProblem(country, parsed.data);
+    if (saudiProblem) {
+      results[index].errors = [saudiProblem];
       return;
     }
     valid.push({ index, doc: buildCustomer(organizationId, country, parsed.data) });

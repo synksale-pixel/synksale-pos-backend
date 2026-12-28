@@ -84,6 +84,8 @@ export interface ISale {
     phone: string | null;
     taxRegistrationNumber: string | null;
     stateCode: string | null;
+    /** Saudi Arabia: the buyer's ID when they have no VAT number. Absent on sales before Tax Step 1. */
+    buyerId?: { scheme: string; value: string } | null;
     address: Record<string, unknown> | null;
   } | null;
   /** The store's local date (YYYY-MM-DD). */
