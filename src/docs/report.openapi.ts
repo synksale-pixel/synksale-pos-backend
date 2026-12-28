@@ -4,8 +4,14 @@
  */
 import { registry } from "../config/openapi.registry";
 import { z } from "zod";
-import { dailyReportQuerySchema, salesReportQueryShape, vatReportQueryShape } from "../validators/report.validator";
-import { DailyReportDataSchema, SalesReportDataSchema, successEnvelope, VatReportDataSchema } from "../validators/responses";
+import { dailyReportQuerySchema, salesReportItemsQueryShape, salesReportQueryShape, vatReportQueryShape } from "../validators/report.validator";
+import {
+  DailyReportDataSchema,
+  SalesReportDataSchema,
+  SalesReportItemsDataSchema,
+  successEnvelope,
+  VatReportDataSchema,
+} from "../validators/responses";
 import { API, errorResponse, json, server500, TENANT_AUTH_401, validation400 } from "./common";
 
 const security = [{ tenantBearerAuth: [] }];
@@ -62,7 +68,7 @@ registry.registerPath({
     "",
     "**Who:** `report:view_store` and `sale:read`, both at the same store, in at least one store; covers the stores where the caller holds both, or one with `storeId`.",
     "",
-    "One call serves Sales Reports, Analytics and the dashboards: totals, payment methods, trend by day, by hour, by store, by cashier and by item. For a comparison with an earlier period, call it again with the earlier dates.",
+    "One call serves Sales Reports, Analytics and the dashboards: totals, payment methods, trend by day, by hour, by store, by cashier (with their discounts, returns and voids), by category, returns by reason, discounted sales and the 10 best sellers. Every item, paged: `GET /reports/sales/items`. For a comparison with an earlier period, call it again with the earlier dates.",
     "",
     HOW_COUNTED,
   ].join("\n"),
@@ -70,6 +76,33 @@ registry.registerPath({
   request: { query: salesReportQueryShape },
   responses: {
     200: { description: "The report.", content: json(successEnvelope("SalesReportResponse", SalesReportDataSchema, "Sales report fetched successfully.")) },
+    400: validation400,
+    401: TENANT_AUTH_401,
+    403: errorResponse("A `storeId` the caller cannot access, or no store where they hold both permissions.", "Access Denied: insufficient permissions.", 403),
+    500: server500,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: `${API}/reports/sales/items`,
+  tags,
+  summary: "List every item of the sales report, paged",
+  description: [
+    REPORT_PREVIEW,
+    "",
+    "**Who:** as `GET /reports/sales`, with the same filters, so the rows add up to that report.",
+    "",
+    "For the By Product tab, its CSV export (page through with `limit=500`) and Analytics (ABC / Pareto split, stock cover). Every item sold or returned in the period, with the same figures as `topItems`. `pagination.total` equals the report's `itemCount`.",
+    "",
+    "Unlike the lists, a bad `page`, `limit`, `sort` or `order` is `400`.",
+    "",
+    HOW_COUNTED,
+  ].join("\n"),
+  security,
+  request: { query: salesReportItemsQueryShape },
+  responses: {
+    200: { description: "One page of items.", content: json(successEnvelope("SalesReportItemsResponse", SalesReportItemsDataSchema, "Sales report items fetched successfully.")) },
     400: validation400,
     401: TENANT_AUTH_401,
     403: errorResponse("A `storeId` the caller cannot access, or no store where they hold both permissions.", "Access Denied: insufficient permissions.", 403),

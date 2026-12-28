@@ -3357,3 +3357,45 @@ comes later and reads these fields.
   snapshot already copied whole), so returns and reprints show it.
 
 Testing: `taxStep1.test.ts`.
+
+## 📊 Reports — Phase 4e contract additions (2026-12-28)
+
+The frontend signed off the 4e contract (defaults 1-8 confirmed) and asked for these additions.
+Still a contract preview: the routes answer 404 until 4e is implemented.
+
+### Frontend answers
+- Cashiers keep the Daily Summary on the shift list; the frontend hides Sales Reports and
+  Analytics without `sale:read`, so cashiers never reach the 403.
+- Voids keep their own line. While `openShiftCount > 0` or `final` is false the figures show as
+  provisional.
+- Top 10 on the daily report is fine; the 50-item cut on the sales report was not (By Product
+  tab, CSV export and Analytics need every item).
+- The payment-method filter on Sales Reports is dropped (the contract never had one);
+  `byPaymentMethod` is enough.
+- Later, not now: weekday × hour heatmap, new/returning customers, items bought together,
+  cost/margin.
+
+### Added
+- `GET /reports/sales/items`: every item, with the sales report's filters plus `page`, `limit`
+  (default 50, at most 500), `sort` (`net` default, `total`, `quantity`, `returnedQuantity`,
+  `name`) and `order` (default desc, asc for name). Bad paging is 400, as with report dates.
+  `pagination.total` = the report's `itemCount`.
+- Sales report: `items { count, rows(50) }` became `itemCount` + `topItems` (10, highest net).
+- `byCategory`: rows `{ category: { id, name, parentId } | null, count, total, refunds, netSales }`
+  with the product's **current** category. `count` = sales with an item from it. Totals use the
+  line totals (cart discount and loyalty shares included), so rows add up to
+  `figures.sales.total` and `figures.netSales`. The frontend rolls sub-categories up via `parentId`.
+- `byCashier` rows also have `discounts` (line + cart, not loyalty), `returns` and `voids`
+  (`{ count, total }`; `refunds` = their sum).
+- `returnsByReason`: `[{ reason, count, total }]`, returns only (voids are in `figures.voids`).
+- `discountedSales`: `{ count, total, discounts }`, a sale with any line or cart discount.
+  Undiscounted = `figures.sales` minus these.
+- Item rows (`topItems`, the items list, the daily report's `topItems`) carry `category`.
+
+### For the 4e implementation
+- Category: look up each variant's product's `categoryId` at report time (one query over the
+  distinct productIds), then the category names and `parentId`. A deleted category → null row.
+- Items list order: tie-break on `variantId` so pages never overlap; sort in the aggregation and
+  `$skip`/`$limit` there, counting with a `$facet`.
+
+Testing: `reportContract.test.ts` (new path, schemas, paging rules).

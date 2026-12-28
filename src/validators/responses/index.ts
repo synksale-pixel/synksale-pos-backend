@@ -3051,12 +3051,27 @@ const ReportHourSchema = z
   })
   .openapi("ReportHour");
 
+const ReportCategorySchema = z
+  .object({
+    id: objectId("665f1c2e8a4b3c0012ab1a00"),
+    name: z.string().openapi({ example: "Rice" }),
+    parentId: objectId("665f1c2e8a4b3c0012ab1900")
+      .nullable()
+      .openapi({ description: "The parent category, null at the top level, so sub-categories can be rolled up.", example: null as unknown as string }),
+  })
+  .nullable()
+  .openapi("ReportCategory", {
+    description:
+      "The product's category **now** (sale lines do not record one), so moving a product moves its past sales too. null: no category, or it was deleted.",
+  });
+
 const ReportItemSchema = z
   .object({
     variantId: objectId("665f1c2e8a4b3c0012ab2100"),
     productId: objectId("665f1c2e8a4b3c0012ab2000"),
     name: z.string().openapi({ description: "As on the latest sale line in the period.", example: "India Gate Basmati 5kg" }),
     sku: z.string().nullable().openapi({ example: "IGB-5KG" }),
+    category: ReportCategorySchema,
     quantity: z.number().openapi({ description: "Sold, before returns.", example: 31 }),
     returnedQuantity: z.number().openapi({ description: "Returned or voided in the period.", example: 1 }),
     total: money("124.000", "Sold: the lines' totals after discounts, VAT included."),
@@ -3093,6 +3108,37 @@ const breakdownFigures = {
   netSales: money("118.800", "total − refunds."),
 };
 
+const ReportCashierRowSchema = z
+  .object({
+    cashier: PersonRefSchema.openapi({ description: "With the name from their latest document in the range." }),
+    ...breakdownFigures,
+    discounts: money("7.500", "Line and cart discounts on their sales (loyalty points not included)."),
+    returns: ReportCountTotalSchema.openapi({ description: "Returns they processed." }),
+    voids: ReportCountTotalSchema.openapi({ example: { count: 0, total: "0.000" }, description: "Voids they processed. `refunds` = returns.total + voids.total." }),
+  })
+  .openapi("ReportCashierRow");
+
+const ReportCategoryRowSchema = z
+  .object({
+    category: ReportCategorySchema,
+    count: z.number().int().openapi({ description: "Sales with at least one item from this category (a sale can count in several rows).", example: 17 }),
+    total: money("54.000", "The category's sale lines, after discounts and loyalty, VAT included. The rows add up to `figures.sales.total`."),
+    refunds: money("4.400", "What returns and voids credited back for its items."),
+    netSales: money("49.600", "total − refunds. The rows add up to `figures.netSales`."),
+  })
+  .openapi("ReportCategoryRow");
+
+const ReportReturnReasonSchema = z
+  .object({
+    reason: z.string().openapi({
+      description: "defective, damaged, wrong_item, changed_mind, cashier_error, customer_cancelled or other. Open-ended.",
+      example: "defective",
+    }),
+    count: z.number().int().openapi({ example: 3 }),
+    total: money("9.900", "Refunded, VAT included, before cash rounding."),
+  })
+  .openapi("ReportReturnReason");
+
 export const SalesReportSchema = z
   .object({
     from: z.string().openapi({ example: "2026-12-01" }),
@@ -3109,20 +3155,41 @@ export const SalesReportSchema = z
       .array(z.object({ store: reportStore, ...breakdownFigures }).openapi("ReportStoreRow"))
       .openapi({ description: "Every store covered, highest net sales first; stores with no sales included." }),
     byCashier: z
-      .array(
-        z
-          .object({ cashier: PersonRefSchema.openapi({ description: "With the name from their latest document in the range." }), ...breakdownFigures })
-          .openapi("ReportCashierRow")
-      )
+      .array(ReportCashierRowSchema)
       .openapi({ description: "Highest net sales first. A refund counts against whoever processed it, not whoever made the sale." }),
-    items: z.object({
-      count: z.number().int().openapi({ description: "Different items sold or returned: the full number, even when `rows` is cut at 50.", example: 180 }),
-      rows: z.array(ReportItemSchema).openapi({ description: "Up to 50, highest `net` first." }),
+    byCategory: z.array(ReportCategoryRowSchema).openapi({
+      description: "One row per category the items sold or returned are in now, highest net sales first; items without a category in one `category: null` row. Sub-categories have their own rows (roll up with `parentId`).",
+    }),
+    returnsByReason: z.array(ReportReturnReasonSchema).openapi({
+      description: "Returns processed in the period, by reason, most refunded first; reasons with none are left out. Voids are not included (they are in `figures.voids`).",
+    }),
+    discountedSales: z
+      .object({
+        count: z.number().int().openapi({ description: "Sales with a line or cart discount (loyalty points alone do not count).", example: 12 }),
+        total: money("48.000", "Their total, VAT included."),
+        discounts: money("7.500", "The discounts on them; equals `figures.sales.discounts`."),
+      })
+      .openapi("ReportDiscountedSales", {
+        description: "Undiscounted sales are `figures.sales` minus these, for comparing the two baskets.",
+      }),
+    itemCount: z.number().int().openapi({ description: "Different items sold or returned in the period: the `total` of GET /reports/sales/items.", example: 180 }),
+    topItems: z.array(ReportItemSchema).openapi({
+      description: "Up to 10, highest `net` first. Every item, paged and sortable: GET /reports/sales/items.",
     }),
   })
   .openapi("SalesReport");
 
 export const SalesReportDataSchema = z.object({ report: SalesReportSchema }).openapi("SalesReportData");
+
+export const SalesReportItemsDataSchema = z
+  .object({
+    from: z.string().openapi({ example: "2026-12-01" }),
+    to: z.string().openapi({ example: "2026-12-16" }),
+    currency: reportCurrency,
+    items: z.array(ReportItemSchema).openapi({ description: "Every item sold or returned in the period, in the order asked." }),
+    pagination: PaginationSchema,
+  })
+  .openapi("SalesReportItemsData");
 
 const VatDocumentsSchema = z
   .object({
