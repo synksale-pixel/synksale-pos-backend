@@ -778,7 +778,7 @@ export async function listStoreStock(organizationId: string, storeId: string, qu
   }
 
   const pipeline: mongoose.PipelineStage[] = [
-    ...(query.includeInactive ? [] : [{ $match: { isActive: true } }]),
+    { $match: { organizationId: oid(organizationId), ...(query.includeInactive ? {} : { isActive: true }) } },
     { $lookup: { from: Product.collection.name, localField: "productId", foreignField: "_id", as: "product" } },
     { $unwind: "$product" },
     { $match: productMatch },
