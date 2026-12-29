@@ -2966,7 +2966,7 @@ export const ShiftReportReadAllDataSchema = z
   .object({ marked: z.number().int().openapi({ description: "How many reports were newly marked read.", example: 3 }) })
   .openapi("ShiftReportReadAllData");
 
-// ---------- Reports (Phase 4e, contract) ----------
+// ---------- Reports (Phase 4e) ----------
 
 const reportStore = PersonRefSchema.openapi({ example: { id: "665f1c2e8a4b3c0012ab3400", name: "Manama Store" } });
 const reportCurrency = z.object({ code: z.string().openapi({ example: "BHD" }), decimals: z.number().int().openapi({ example: 3 }) });

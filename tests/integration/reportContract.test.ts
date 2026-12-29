@@ -12,14 +12,14 @@ import {
 } from "../../src/validators/report.validator";
 
 describe("OpenAPI document", () => {
-  it("lists the report paths as previews, with their schemas", async () => {
+  it("lists the report paths with their schemas", async () => {
     const res = await request.get("/api-docs.json");
     expect(res.status).toBe(200);
     for (const suffix of ["/stores/{storeId}/reports/daily", "/v1/reports/sales", "/v1/reports/sales/items", "/v1/reports/vat"]) {
       const path = Object.keys(res.body.paths).find((x) => x.endsWith(suffix));
       expect(path, suffix).toBeDefined();
       expect(Object.keys(res.body.paths[path!])).toEqual(["get"]);
-      expect(res.body.paths[path!].get.description).toContain("Contract preview (Phase 4e reports)");
+      expect(res.body.paths[path!].get.description).not.toContain("Contract preview");
     }
     const schemas = res.body.components.schemas;
     const props = (name: string) => Object.keys(schemas[name].properties);
