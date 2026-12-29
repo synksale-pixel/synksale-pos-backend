@@ -1,6 +1,5 @@
 /**
- * Purpose: Swagger for reports (Phase 4e), contract preview for frontend sign-off. The routes
- * answer 404 until the implementation ships.
+ * Purpose: Swagger for reports (Phase 4e).
  */
 import { registry } from "../config/openapi.registry";
 import { z } from "zod";
@@ -17,9 +16,6 @@ import { API, errorResponse, json, server500, TENANT_AUTH_401, validation400 } f
 const security = [{ tenantBearerAuth: [] }];
 const tags = ["Reports"];
 
-export const REPORT_PREVIEW =
-  "**Contract preview (Phase 4e reports):** documented for frontend sign-off; the route answers 404 until the implementation ships.";
-
 const HOW_COUNTED = [
   "**How it is counted:**",
   "- A sale is on the local day it was rung up. A return or void is on the day it was processed, whenever the sale was made, so a past day does not change when an item comes back later.",
@@ -34,8 +30,6 @@ registry.registerPath({
   tags,
   summary: "Get a store's daily (Z) report",
   description: [
-    REPORT_PREVIEW,
-    "",
     "**Who:** `report:view_store` **and** `sale:read` at the store (org admins, store managers and accountants by default). A cashier holds `report:view_store` but not `sale:read`, and gets `403`: the store's cash takings would give away the expected cash before their blind close. Their own figures are on `GET /stores/{storeId}/shifts` and their shift report. `cash` also needs `shift:read`.",
     "",
     "Today's report is live and `final: false`. A deactivated store's reports stay readable.",
@@ -64,8 +58,6 @@ registry.registerPath({
   tags,
   summary: "Get the sales report for a date range",
   description: [
-    REPORT_PREVIEW,
-    "",
     "**Who:** `report:view_store` and `sale:read`, both at the same store, in at least one store; covers the stores where the caller holds both, or one with `storeId`.",
     "",
     "One call serves Sales Reports, Analytics and the dashboards: totals, payment methods, trend by day, by hour, by store, by cashier (with their discounts, returns and voids), by category, returns by reason, discounted sales and the 10 best sellers. Every item, paged: `GET /reports/sales/items`. For a comparison with an earlier period, call it again with the earlier dates.",
@@ -89,8 +81,6 @@ registry.registerPath({
   tags,
   summary: "List every item of the sales report, paged",
   description: [
-    REPORT_PREVIEW,
-    "",
     "**Who:** as `GET /reports/sales`, with the same filters, so the rows add up to that report.",
     "",
     "For the By Product tab, its CSV export (page through with `limit=500`) and Analytics (ABC / Pareto split, stock cover). Every item sold or returned in the period, with the same figures as `topItems`. `pagination.total` equals the report's `itemCount`.",
@@ -116,8 +106,6 @@ registry.registerPath({
   tags,
   summary: "Get the VAT / GST summary for a period",
   description: [
-    REPORT_PREVIEW,
-    "",
     "**Who:** `report:view_org` (org admins and accountants by default).",
     "",
     "**Output VAT only:** the VAT on sales, less credit notes, per tax registration number. VAT on purchases is not included: vendor bills belong to the organization, not to a store or a registration number. These are figures for preparing a return, not a filing format (no GSTR-1 or ZATCA file).",

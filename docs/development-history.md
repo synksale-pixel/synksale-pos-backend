@@ -3399,3 +3399,34 @@ Still a contract preview: the routes answer 404 until 4e is implemented.
   `$skip`/`$limit` there, counting with a `$facet`.
 
 Testing: `reportContract.test.ts` (new path, schemas, paging rules).
+
+## 📊 Reports — Phase 4e implementation (2026-12-29)
+
+The four report routes are live; the contract previews are gone from Swagger. The frontend signed
+off the contract and its additions on 29 December.
+
+- `GET /stores/:storeId/reports/daily`, `GET /reports/sales`, `GET /reports/sales/items`,
+  `GET /reports/vat`.
+- `report.service.ts` decides who sees which stores and shapes the answer; `reportSums.ts` holds the
+  aggregations. Nothing is stored, and there is no migration or new index: every report names its
+  stores, so `{ organizationId, storeId, date }` on sales and returns serves them all.
+
+### How it works
+- **Access:** `report:view_store` and `sale:read` must be held at the same store. Without a
+  `storeId` the report covers the stores where the caller has both, deactivated ones included.
+- **Items** are summed per variant in MongoDB, then sales and credit notes are merged, sorted and
+  paged in memory (one small row per variant), instead of the `$facet` paging planned in the contract.
+- **Sales per category** uses a product → category table sent with the query, not a join per line.
+- **Tax rows** are one per treatment, rate name and rate, so two rates with the same percentage but
+  different names stay apart.
+- **VAT** groups by the tax number printed on each invoice, so changing a store's number does not
+  move past sales.
+- **Hours** use the store's current timezone. Its name goes through `Intl` first, because
+  `asia/kolkata` is accepted there and refused by MongoDB.
+
+### Worth knowing
+- Today's report is live: the sections are read by separate queries, so a sale made at that very
+  moment can be in one and not yet in another. Past days are exact.
+
+Testing: `reports.test.ts` (figures by hand, breakdowns, local days, permissions, tenant isolation,
+India HSN), `reportContract.test.ts`.
