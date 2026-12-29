@@ -3430,3 +3430,22 @@ off the contract and its additions on 29 December.
 
 Testing: `reports.test.ts` (figures by hand, breakdowns, local days, permissions, tenant isolation,
 India HSN), `reportContract.test.ts`.
+
+## 🔒 Tenant isolation test (2026-12-29)
+
+Asked for in the frontend's 29-Dec note, before selling to shops. `tenantIsolation.test.ts` gives two
+organizations the same records, then has one's admin use the other's ids.
+
+- **Every route that names a record** (path or body): one foreign id at a time, then all together.
+  Each must be refused, show nothing of the other organization, and leave the whole database
+  unchanged (compared by `dbHash`). The same requests with the caller's own ids must then get
+  through, so a refusal can't come from a badly built request.
+- **Every list and lookup:** plain, searched, and filtered by each foreign id Swagger documents.
+- **Also:** a shared idempotency key never replays another organization's answer, and organization
+  users get 401/403 on the platform routes.
+- **It keeps itself complete:** the routes are read from Express. A new write route fails "covers
+  every route" until it is added to `CASES`; new reads and lists are picked up on their own.
+
+Result: no route leaks. With the tenant plugin switched off on purpose, only
+`GET /stores/:id/stock` showed foreign items: its query relied on the plugin alone. It now names the
+organization itself like the others, so both layers hold everywhere the test reaches.
