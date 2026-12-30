@@ -14,6 +14,7 @@
 import "../config/openapi.registry"; // must load first: enables .openapi() on Zod
 import { z } from "zod";
 import { dateField } from "./bill.validator";
+import { SALE_PAYMENT_METHODS } from "../config/currencies.config";
 import { objectIdField } from "./product.validator";
 
 /** Best sellers on the daily report. */
@@ -68,11 +69,35 @@ export const salesReportQueryShape = z.object({
   cashierId: objectIdField("cashierId", "665f1c2e8a4b3c0012ab1100").optional().openapi({
     description: "Only this cashier's sales, and the returns and voids they processed. Names for a filter: GET /cashiers.",
   }),
+  paymentMethod: z
+    .enum(SALE_PAYMENT_METHODS, { errorMap: () => ({ message: `paymentMethod must be one of: ${SALE_PAYMENT_METHODS.join(", ")}.` }) })
+    .optional()
+    .openapi({
+      description:
+        "Only sales paid wholly or partly by this method, and the returns and voids refunded wholly or partly by it. Each counts in full, so a sale split over cash and card is in both filters, and `byPaymentMethod` still shows its other method. For the money taken by one method, use `byPaymentMethod` without this filter.",
+      example: "wallet",
+    }),
 });
 export const salesReportQuerySchema = salesReportQueryShape.superRefine(checkRange);
 
-/** GET /reports/sales/items: the sales report's filters, plus paging and order. */
+/** GET /reports/sales/items: the sales report's filters, plus item filters, paging and order. */
 export const salesReportItemsQueryShape = salesReportQueryShape.extend({
+  search: z.string().trim().max(100, { message: "search must be at most 100 characters." }).optional().openapi({
+    description: "Items whose name or SKU contains this text, upper or lower case. Both as on the latest sale line in the period.",
+    example: "basmati",
+  }),
+  categoryId: z
+    .union([z.literal("none"), objectIdField("categoryId", "665f1c2e8a4b3c0012ab1a00")])
+    .optional()
+    .openapi({
+      description:
+        "Items in this category now, including its subcategories unless includeSubcategories=false (which matches the report's `byCategory` row). Use `none` for items without a category.",
+      example: "665f1c2e8a4b3c0012ab1a00",
+    }),
+  includeSubcategories: z
+    .enum(["true", "false"], { errorMap: () => ({ message: "includeSubcategories must be true or false." }) })
+    .optional()
+    .openapi({ description: "With categoryId: also items in its subcategories. Default true." }),
   sort: z.enum(REPORT_ITEM_SORTS, { errorMap: () => ({ message: `sort must be one of: ${REPORT_ITEM_SORTS.join(", ")}.` }) }).optional().openapi({
     description: "Default `net` (highest first, as an ABC / Pareto split needs). Ties are broken by variant, so pages never overlap.",
     example: "net",

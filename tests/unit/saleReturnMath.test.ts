@@ -10,6 +10,7 @@ import {
   autoRefunds,
   expectedRefund,
   loyaltyReturn,
+  returnLineCost,
   returnLineFigures,
   returnTaxBreakdown,
   shareOf,
@@ -140,5 +141,20 @@ describe("loyaltyReturn", () => {
 
   it("uses quantities for a sale fully paid by points", () => {
     expect(loyaltyReturn({ ...base, saleTotalMinor: 0, returnedTotalMinor: 0, returnedMilli: 1500 })).toEqual({ reverse: 10, restore: 500 });
+  });
+});
+
+describe("returnLineCost", () => {
+  const line = { quantityMilli: 3000, costMinor: 1000 };
+
+  it("adds up to the whole cost when a line comes back in parts", () => {
+    const parts = [0, 1000, 2000].map((before) => returnLineCost(line, before, 1000, true));
+    expect(parts).toEqual([333, 334, 333]);
+  });
+
+  it("keeps the cost when the goods were not kept, and stays unknown when it is", () => {
+    expect(returnLineCost(line, 0, 1000, false)).toBe(0);
+    expect(returnLineCost({ quantityMilli: 3000, costMinor: null }, 0, 1000, true)).toBeNull();
+    expect(returnLineCost({ quantityMilli: 3000 }, 0, 1000, false)).toBeNull();
   });
 });

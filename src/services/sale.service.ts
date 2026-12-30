@@ -540,10 +540,15 @@ export async function createSale(actor: ShiftActor, storeId: string, input: Crea
   const orgId = oid(organizationId);
   const storeOid = oid(storeId);
   const stockAfter: (number | null)[] = [];
+  // What each line cost: the store's average, else the item's cost price, else not known.
+  const lineCosts: (number | null)[] = [];
   for (const line of resolved) {
+    const { costPriceMinor } = line.variant;
+    const listedCost = costPriceMinor === null || costPriceMinor === undefined ? null : multiplyMoney(costPriceMinor, fromMilli(line.quantityMilli));
     const tracked = line.product.type === "goods" && line.product.inventory.trackInventory;
     if (!tracked) {
       stockAfter.push(null);
+      lineCosts.push(listedCost);
       continue;
     }
     const before = await readLevel(session, orgId, storeOid, line.variant._id);
@@ -560,6 +565,8 @@ export async function createSale(actor: ShiftActor, storeId: string, input: Crea
       at: now,
     });
     stockAfter.push(applied.after.quantityMilli);
+    // An average of 0 means the stock was never given a cost, not that it was free.
+    lineCosts.push(applied.unitCostMinor > 0 || applied.valueChangeMinor !== 0 ? Math.abs(applied.valueChangeMinor) : listedCost);
   }
   // The last line of each variant holds its final level.
   const finalLevel = new Map<string, { name: string; milli: number; variantId: ObjectId }>();
@@ -647,6 +654,7 @@ export async function createSale(actor: ShiftActor, storeId: string, input: Crea
       taxMinor: figures.taxMinor,
       taxComponents: figures.components,
       totalMinor: figures.totalMinor,
+      costMinor: lineCosts[index],
       stockAfterMilli: stockAfter[index],
       note: input.lines[index].note ?? null,
     };

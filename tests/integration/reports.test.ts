@@ -18,7 +18,9 @@ import { Product } from "../../src/models/product.model";
 import { seedDefaultRolesForOrganization } from "../../src/services/roleSeed.service";
 import { seedDefaultTaxRates } from "../../src/services/taxRate.service";
 import { generateAccessToken } from "../../src/services/auth.service";
+import { SaleReturn } from "../../src/models/saleReturn.model";
 import { localDate } from "../../src/services/shift.service";
+import { backfillSaleCosts } from "../../src/services/saleCostsMigration.service";
 import {
   DailyReportDataSchema,
   SalesReportDataSchema,
@@ -230,13 +232,18 @@ const FIGURES_A = {
     average: "4.738",
     units: 9,
   },
-  returns: { count: 1, total: "2.750" },
-  voids: { count: 1, total: "2.750" },
+  returns: { count: 1, total: "2.750", units: 1 },
+  voids: { count: 1, total: "2.750", units: 1 },
   netSales: "13.450",
   netTax: "1.023",
   netExcludingTax: "12.427",
+  // Services without a cost price: nothing is known about their cost.
+  cost: null,
+  grossProfit: null,
+  uncostedSales: "12.427",
   cashRounding: "0.000",
 };
+const uncosted = (uncostedSales: string) => ({ cost: null, grossProfit: null, uncostedSales });
 const METHODS_A = [
   { method: "cash", count: 2, amount: "8.750", refunded: "5.500", net: "3.250" },
   { method: "card", count: 2, amount: "8.000", refunded: "0.000", net: "8.000" },
@@ -344,7 +351,7 @@ describe("daily report", () => {
     const viewer = await person(orgId, "Vera", { storeAccess: [{ storeId: storeA, roleId: auditor._id }] });
     const report = await dailyOf(viewer, storeA);
     expect(report.cash).toBeNull();
-    expect(report.figures).toEqual(FIGURES_A);
+    expect(report.figures).toEqual({ ...FIGURES_A, uncostedSales: null }); // no inventory:read
   });
 
   it("stays readable for a deactivated store, with an upper-case id", async () => {
@@ -385,9 +392,9 @@ describe("sales report", () => {
       },
     ]);
     expect(report.byCategory).toEqual([
-      { category: { id: hot, name: "Hot drinks", parentId: drinks }, count: 3, total: "16.500", refunds: "5.500", netSales: "11.000" },
-      { category: { id: drinks, name: "Drinks", parentId: null }, count: 1, total: "2.200", refunds: "0.000", netSales: "2.200" },
-      { category: null, count: 1, total: "0.250", refunds: "0.000", netSales: "0.250" },
+      { category: { id: hot, name: "Hot drinks", parentId: drinks }, count: 3, total: "16.500", refunds: "5.500", netSales: "11.000", ...uncosted("10.000") },
+      { category: { id: drinks, name: "Drinks", parentId: null }, count: 1, total: "2.200", refunds: "0.000", netSales: "2.200", ...uncosted("2.200") },
+      { category: null, count: 1, total: "0.250", refunds: "0.000", netSales: "0.250", ...uncosted("0.227") },
     ]);
     expect(report.returnsByReason).toEqual([{ reason: "defective", count: 1, total: "2.750" }]);
     expect(report.discountedSales).toEqual({ count: 1, total: "3.000", discounts: "0.250" });
@@ -412,7 +419,7 @@ describe("sales report", () => {
     ]);
     await Category.updateOne({ _id: drinks }, { $set: { isDelete: true } });
     expect((await salesOf(manager)).byCategory).toEqual([
-      { category: null, count: 4, total: "18.950", refunds: "5.500", netSales: "13.450" },
+      { category: null, count: 4, total: "18.950", refunds: "5.500", netSales: "13.450", ...uncosted("12.427") },
     ]);
   });
 
@@ -516,6 +523,147 @@ describe("sales report items", () => {
     const [only, ...rest] = (await itemsOf(manager)).items;
     expect(rest).toEqual([]);
     expect(only).toMatchObject({ name: "Coffee", quantity: 0, returnedQuantity: 2, total: "0.000", net: "-5.500" });
+  });
+});
+
+describe("filters", () => {
+  it("keeps the sales paid, and the credit notes refunded, by one method", async () => {
+    const card = await salesOf(manager, { paymentMethod: "card" });
+    // The cash and card sale counts in full; both refunds were in cash.
+    expect(card.figures).toMatchObject({ sales: { count: 2, total: "14.000", units: 6 }, returns: { count: 0 }, voids: { count: 0 }, netSales: "14.000" });
+    expect(card.byPaymentMethod.find((row) => row.method === "cash")).toMatchObject({ count: 1, amount: "6.000", refunded: "0.000" });
+    expect(card.byCategory.map((row) => [row.category?.name ?? null, row.count, row.netSales])).toEqual([["Hot drinks", 2, "13.750"], [null, 1, "0.250"]]);
+    expect(card.itemCount).toBe(2);
+
+    expect((await salesOf(manager, { paymentMethod: "cash" })).figures).toMatchObject({
+      sales: { count: 2, total: "13.750" },
+      returns: { count: 1, units: 1 },
+      voids: { count: 1, units: 1 },
+      netSales: "8.250",
+    });
+    expect((await itemsOf(manager, { paymentMethod: "wallet" })).items.map((i) => i.name)).toEqual(["Tea"]);
+    expect((await get(manager, "/reports/sales", { paymentMethod: "cheque" })).status).toBe(400);
+  });
+
+  it("finds items by name or SKU and by category, and pages what is left", async () => {
+    const names = async (query: Record<string, string | number>) => (await itemsOf(manager, query)).items.map((i) => i.name);
+    expect(await names({ search: " OFF " })).toEqual(["Coffee"]);
+    expect(await names({ search: "cof" })).toEqual(["Coffee"]);
+    expect(await names({ search: "." })).toEqual([]); // plain text, not a pattern
+    expect(await names({ categoryId: drinks })).toEqual(["Coffee", "Tea"]);
+    expect(await names({ categoryId: drinks.toUpperCase(), includeSubcategories: "false" })).toEqual(["Tea"]);
+    expect(await names({ categoryId: hot })).toEqual(["Coffee"]);
+    expect(await names({ categoryId: "none" })).toEqual(["Wrap"]);
+    expect(await names({ categoryId: drinks, search: "tea" })).toEqual(["Tea"]);
+    expect(await names({ categoryId: String(new mongoose.Types.ObjectId()) })).toEqual([]);
+    const page = await itemsOf(manager, { categoryId: drinks, limit: 1, page: 2 });
+    expect(page.items.map((i) => i.name)).toEqual(["Tea"]);
+    expect(page.pagination).toEqual({ page: 2, limit: 1, total: 2, totalPages: 2 });
+    for (const query of [{ categoryId: "drinks" }, { includeSubcategories: "yes" }, { search: "x".repeat(101) }]) {
+      expect((await get(manager, "/reports/sales/items", query)).status).toBe(400);
+    }
+  });
+});
+
+describe("cost and gross profit", () => {
+  const goods = (name: string, price: string, unitCost: string | null, extra: Record<string, unknown> = {}) =>
+    makeProduct(admin, name, price, {
+      type: "goods",
+      taxPreference: "zero_rated",
+      inventory: { trackInventory: true, ...(unitCost ? { openingStock: [{ storeId: storeA, quantity: 10, unitCost }] } : {}) },
+      ...extra,
+    });
+  const saleOf = (item: Item, quantity: number) =>
+    sell(manager, storeA, managerShift, {
+      lines: [line(item, quantity)],
+      payments: [{ method: "card", amount: (Number(item.price) * quantity).toFixed(3) }],
+    });
+  const giveBack = (sale: { id: string; lines: { id: string }[] }, quantity: number, restock = true) =>
+    post(manager, `/stores/${storeA}/sales/${sale.id}/returns`, {
+      shiftId: managerShift,
+      lines: [{ saleLineId: sale.lines[0].id, quantity, restock }],
+      reason: "defective",
+    });
+  const profitOf = async (item: Item) => {
+    const { cost, grossProfit, uncostedSales } = (await itemsOf(manager)).items.find((i) => i.variantId === item.variantId)!;
+    return [cost, grossProfit, uncostedSales];
+  };
+
+  it("takes the store's average cost, less returned goods that were put back", async () => {
+    const rice = await goods("Rice", "3.000", "1.000");
+    const sale = await saleOf(rice, 4);
+    expect(await profitOf(rice)).toEqual(["4.000", "8.000", "0.000"]);
+    expect(JSON.stringify(sale)).not.toMatch(/cost/i); // a cashier reads this answer
+
+    await giveBack(sale, 1);
+    expect(await profitOf(rice)).toEqual(["3.000", "6.000", "0.000"]);
+    // Refunded but not kept: the sale is gone, its cost is not.
+    await giveBack(sale, 1, false);
+    expect(await profitOf(rice)).toEqual(["3.000", "3.000", "0.000"]);
+
+    const voided = await saleOf(rice, 2);
+    await post(manager, `/stores/${storeA}/sales/${voided.id}/void`, { reason: "cashier_error" });
+    expect(await profitOf(rice)).toEqual(["3.000", "3.000", "0.000"]);
+
+    const report = await salesOf(manager);
+    expect(report.figures).toMatchObject({ cost: "3.000", grossProfit: "3.000", uncostedSales: "12.427", netExcludingTax: "18.427" });
+    // Rice has no category, like the wrap, whose cost is not known.
+    expect(report.byCategory.find((row) => !row.category)).toMatchObject({ cost: "3.000", grossProfit: "3.000", uncostedSales: "0.227" });
+    expect((await dailyOf(manager, storeA)).figures).toEqual(report.figures);
+  });
+
+  it("falls back to the cost price, and never counts an unknown cost as zero", async () => {
+    const priced = await goods("Priced", "2.000", null, { purchase: { costPrice: "0.500" } });
+    const unknown = await goods("Unknown", "2.000", null);
+    const service = await makeProduct(admin, "Repair", "2.000", { taxPreference: "zero_rated", purchase: { costPrice: "0.750" } });
+    for (const item of [priced, unknown, service]) {
+      await saleOf(item, 1);
+      await saleOf(item, 1); // the second sale starts from a negative level
+    }
+    expect(await profitOf(priced)).toEqual(["1.000", "3.000", "0.000"]);
+    expect(await profitOf(unknown)).toEqual([null, null, "4.000"]);
+    expect(await profitOf(service)).toEqual(["1.500", "2.500", "0.000"]);
+  });
+
+  it("shows costs only with inventory:read at every store covered", async () => {
+    const rice = await goods("Rice", "3.000", "1.000");
+    await saleOf(rice, 1);
+    const reader = await Role.create({ organizationId: orgId, name: "Reader", slug: "reader", scope: "store", permissions: ["report:view_store", "sale:read"] });
+    const mixed = await person(orgId, "Dana", {
+      storeAccess: [{ storeId: storeA, roleId: role("store_manager") }, { storeId: storeB, roleId: reader._id }],
+    });
+    const hidden = { cost: null, grossProfit: null, uncostedSales: null };
+    const both = await salesOf(mixed);
+    expect(both.figures).toMatchObject(hidden);
+    for (const row of [...both.topItems, ...both.byCategory, ...(await itemsOf(mixed)).items]) expect(row).toMatchObject(hidden);
+    expect((await salesOf(mixed, { storeId: storeA })).figures.cost).toBe("1.000");
+    expect((await dailyOf(mixed, storeB)).figures).toMatchObject(hidden);
+    expect((await salesOf(accountant)).figures.cost).toBe("1.000");
+  });
+
+  it("fills in the cost of earlier sales and credit notes from the stock ledger", async () => {
+    const odd = await goods("Odd", "3.000", "0.333");
+    const unknown = await goods("Unknown", "2.000", null);
+    const twice = await sell(manager, storeA, managerShift, {
+      lines: [line(odd, 3), line(odd, 1), line(unknown, 1)],
+      payments: [{ method: "card", amount: "14.000" }],
+    });
+    await giveBack(twice, 1);
+    await giveBack(twice, 1, false);
+    const before = await salesOf(manager);
+    const costs = async () => {
+      const [sales, returns] = await Promise.all([Sale.find().sort({ _id: 1 }).lean(), SaleReturn.find().sort({ _id: 1 }).lean()]);
+      return [...sales, ...returns].map((doc) => doc.lines.map((l) => l.costMinor));
+    };
+    const saved = await costs();
+
+    for (const model of [Sale, SaleReturn]) await model.collection.updateMany({}, { $unset: { "lines.$[].costMinor": "" } });
+    expect((await salesOf(manager)).figures.cost).toBeNull();
+    const total = await Sale.countDocuments();
+    expect(await backfillSaleCosts()).toEqual({ updated: total, remaining: 0 });
+    expect(await costs()).toEqual(saved);
+    expect((await salesOf(manager)).figures).toEqual(before.figures);
+    expect(await backfillSaleCosts()).toEqual({ updated: 0, remaining: 0 });
   });
 });
 

@@ -3449,3 +3449,31 @@ organizations the same records, then has one's admin use the other's ids.
 Result: no route leaks. With the tenant plugin switched off on purpose, only
 `GET /stores/:id/stock` showed foreign items: its query relied on the plugin alone. It now names the
 organization itself like the others, so both layers hold everywhere the test reaches.
+
+## 📊 Reports — additions from the frontend (2026-12-30)
+
+From the second 29-Dec note. Nothing was removed or renamed: fields and filters were added.
+
+- **`paymentMethod`** on `GET /reports/sales` and `/items`: sales paid, and credit notes refunded,
+  wholly or partly by the method. Each document counts in full, so split sales are in both filters.
+- **`search`** (name or SKU, contains) and **`categoryId`** (or `none`, with
+  `includeSubcategories`) on `/items`. Applied before paging, so `pagination.total` is the match count.
+- **`figures.returns.units` / `figures.voids.units`** (daily report too).
+- **`cost`, `grossProfit`, `uncostedSales`** on `figures`, items and `byCategory` (daily report too).
+
+### How cost works
+- Each sale line now stores `costMinor`, set at checkout: the store's average cost, else the item's
+  cost price (untracked items, services, stock that never had a cost), else null. An average of 0
+  counts as "never had a cost".
+- A credit note line stores what comes back off: its share of the sale line's cost, 0 when the goods
+  were not put back (`restock: false`), null when the cost is not known.
+- A line without a known cost is never treated as free: it stays out of `cost` and `grossProfit` and
+  is totalled in `uncostedSales`. `netExcludingTax = grossProfit + cost + uncostedSales`.
+- Costs need `inventory:read` at **every** store covered, else all three are null. They are never in
+  sale or credit note answers, because cashiers read those.
+
+### Migration
+`npm run migrate:sale-costs` (part of `npm run migrate`) fills past sales and credit notes from the
+stock ledger. Past items without tracked stock stay unknown: their cost price then is not on record.
+
+Testing: `reports.test.ts` (filters, cost and gross profit, backfill), `saleReturnMath.test.ts`.

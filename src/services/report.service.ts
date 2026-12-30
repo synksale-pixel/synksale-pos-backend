@@ -13,13 +13,14 @@
  * - daily and sales: `report:view_store` AND `sale:read`, both at the same store. Cashiers hold
  *   only the first: a store's takings would give away the expected cash of a blind close.
  * - the daily report's `cash` also needs `shift:read`;
+ * - cost and gross profit need `inventory:read` at every store covered, else they are null;
  * - VAT: `report:view_org` (checked by the route); covers every store.
  */
 
 import mongoose from "mongoose";
 import { Store } from "../models/store.model";
 import { Organization } from "../models/organization.model";
-import { getCurrency, SALE_PAYMENT_METHODS } from "../config/currencies.config";
+import { getCurrency, SALE_PAYMENT_METHODS, SalePaymentMethod } from "../config/currencies.config";
 import { ApiError } from "../utils/ApiError";
 import { formatMoney } from "../utils/money";
 import { fromMilli } from "../utils/quantity";
@@ -71,8 +72,13 @@ interface RangeQuery {
 }
 export interface SalesReportQuery extends RangeQuery {
   cashierId?: string;
+  paymentMethod?: SalePaymentMethod;
 }
 export interface SalesReportItemsQuery extends SalesReportQuery {
+  search?: string;
+  /** A category id, or "none" for items without one. */
+  categoryId?: string;
+  includeSubcategories?: "true" | "false";
   sort?: ReportItemSort;
   order?: "asc" | "desc";
   page?: number;
@@ -118,18 +124,29 @@ async function reportStoreIds(actor: ShiftActor, storeId?: string): Promise<stri
 }
 
 /** Runs `work` over the stores and days a sales report covers. */
-async function withSalesScope<T>(actor: ShiftActor, query: SalesReportQuery, work: (scope: ReportScope) => Promise<T>): Promise<T> {
+async function withSalesScope<T>(
+  actor: ShiftActor,
+  query: SalesReportQuery,
+  work: (scope: ReportScope, showCost: boolean) => Promise<T>
+): Promise<T> {
   const { organizationId } = actor;
-  const ids = await reportStoreIds(actor, query.storeId);
+  const [ids, costStores] = await Promise.all([
+    reportStoreIds(actor, query.storeId),
+    storesWithPermission(actor.user, "inventory:read"),
+  ]);
   // The scope names its stores explicitly, so the request's own store must not narrow it further.
   return runOrganizationWide(async () => {
     const [stores, range] = await Promise.all([findStores(organizationId, ids), rangeOf(organizationId, query)]);
-    return work({
+    const scope: ReportScope = {
       organizationId: oid(organizationId),
       stores,
       ...range,
       ...(query.cashierId ? { cashierId: oid(query.cashierId) } : {}),
-    });
+      ...(query.paymentMethod ? { paymentMethod: query.paymentMethod } : {}),
+    };
+    // All or nothing: a cost covering only some of the stores would not match the sales beside it.
+    const showCost = costStores === "all" || stores.every((store) => costStores.has(String(store._id)));
+    return work(scope, showCost);
   });
 }
 
@@ -152,7 +169,22 @@ const NO_SALES: SalesSums["totals"][number] = {
 
 const countTotal = (money: Money, row?: CountTotal) => ({ count: row?.count ?? 0, total: money(row?.total ?? 0) });
 
-function figuresView(sales: SalesSums, returns: ReturnSums, money: Money) {
+/**
+ * Cost and gross profit of some items, net of returns. Lines whose cost is not known stay out of
+ * both and are totalled in `uncostedSales`, so an item without a cost never looks like pure profit.
+ */
+function profitView(items: ItemSums[], money: Money, showCost: boolean) {
+  if (!showCost) return { cost: null, grossProfit: null, uncostedSales: null };
+  const known = items.length === 0 || items.some((item) => item.hasCost);
+  const cost = add(items, (item) => item.costMinor);
+  return {
+    cost: known ? money(cost) : null,
+    grossProfit: known ? money(add(items, (item) => item.costedMinor) - cost) : null,
+    uncostedSales: money(add(items, (item) => item.uncostedMinor)),
+  };
+}
+
+function figuresView(sales: SalesSums, returns: ReturnSums, items: ItemSums[], money: Money, showCost: boolean) {
   const sold = sales.totals[0] ?? NO_SALES;
   const kind = (name: "return" | "void") => returns.kinds.find((row) => row._id === name);
   const netSales = sold.total - add(returns.kinds, (row) => row.total);
@@ -168,11 +200,12 @@ function figuresView(sales: SalesSums, returns: ReturnSums, money: Money) {
       average: money(sold.count ? Math.round(sold.total / sold.count) : 0),
       units: fromMilli(sold.units),
     },
-    returns: countTotal(money, kind("return")),
-    voids: countTotal(money, kind("void")),
+    returns: { ...countTotal(money, kind("return")), units: fromMilli(kind("return")?.units ?? 0) },
+    voids: { ...countTotal(money, kind("void")), units: fromMilli(kind("void")?.units ?? 0) },
     netSales: money(netSales),
     netTax: money(netTax),
     netExcludingTax: money(netSales - netTax),
+    ...profitView(items, money, showCost),
     cashRounding: money(sold.rounding - add(returns.kinds, (row) => row.rounding)),
   };
 }
@@ -190,7 +223,7 @@ const hoursView = (sales: SalesSums, money: Money) =>
 
 const netOf = (item: ItemSums) => item.totalMinor - item.refundedMinor;
 
-const itemView = (item: ItemSums, categories: Map<string, ReportCategory>, money: Money) => ({
+const itemView = (item: ItemSums, categories: Map<string, ReportCategory>, money: Money, showCost: boolean) => ({
   variantId: item.variantId,
   productId: item.productId,
   name: item.name,
@@ -200,6 +233,7 @@ const itemView = (item: ItemSums, categories: Map<string, ReportCategory>, money
   returnedQuantity: fromMilli(item.returnedMilli),
   total: money(item.totalMinor),
   net: money(netOf(item)),
+  ...profitView([item], money, showCost),
 });
 
 const byVariant = (a: ItemSums, b: ItemSums) => (a.variantId < b.variantId ? -1 : a.variantId > b.variantId ? 1 : 0);
@@ -331,10 +365,11 @@ function cashView(shifts: Awaited<ReturnType<typeof shiftsOfDay>>, money: Money)
 export async function getDailyReport(actor: ShiftActor, storeId: string, query: { date?: string }) {
   await reportStoreIds(actor, storeId);
   const { organizationId } = actor;
-  const [[store], { currency, money }, seesCash] = await Promise.all([
+  const [[store], { currency, money }, seesCash, showCost] = await Promise.all([
     findStores(organizationId, [storeId]),
     currencyOf(organizationId),
     can(actor, storeId, "shift:read"),
+    can(actor, storeId, "inventory:read"),
   ]);
   if (!store) throw new ApiError(404, "Store not found.");
   const today = localDate(new Date(), store.timezone);
@@ -362,12 +397,12 @@ export async function getDailyReport(actor: ShiftActor, storeId: string, query: 
     currency,
     final: date < today && shifts.every((shift) => !shift.isOpen),
     generatedAt: new Date(),
-    figures: figuresView(sales, returns, money),
+    figures: figuresView(sales, returns, items, money, showCost),
     byPaymentMethod: paymentMethodsView(sales, returns, money),
     byTaxRate: taxRatesView(taxes, money),
     cash: seesCash ? cashView(shifts, money) : null,
     byHour: hoursView(sales, money),
-    topItems: top.map((item) => itemView(item, categories, money)),
+    topItems: top.map((item) => itemView(item, categories, money, showCost)),
   };
 }
 
@@ -436,28 +471,41 @@ function cashiersView(sales: SalesSums, returns: ReturnSums, money: Money) {
   );
 }
 
-async function categoriesView(scope: ReportScope, items: ItemSums[], categories: Map<string, ReportCategory>, money: Money) {
+async function categoriesView(
+  scope: ReportScope,
+  items: ItemSums[],
+  categories: Map<string, ReportCategory>,
+  money: Money,
+  showCost: boolean
+) {
   const counts = items.length ? await countSalesByCategory(scope, categories) : new Map<string, number>();
-  const rows = new Map<string, { category: ReportCategory | null; total: number; refunds: number }>();
+  const rows = new Map<string, { category: ReportCategory | null; items: ItemSums[] }>();
   for (const item of items) {
     const category = categories.get(item.productId) ?? null;
     const key = category?.id ?? "";
-    const row = rows.get(key) ?? { category, total: 0, refunds: 0 };
-    row.total += item.totalMinor;
-    row.refunds += item.refundedMinor;
+    const row = rows.get(key) ?? { category, items: [] };
+    row.items.push(item);
     rows.set(key, row);
   }
   return ranked(
-    [...rows].map(([key, { category, total, refunds }]) => ({
-      net: total - refunds,
-      name: category?.name ?? "",
-      view: { category, ...breakdown(money, { count: counts.get(key) ?? 0, total }, refunds) },
-    }))
+    [...rows].map(([key, { category, items: own }]) => {
+      const total = add(own, (item) => item.totalMinor);
+      const refunds = add(own, (item) => item.refundedMinor);
+      return {
+        net: total - refunds,
+        name: category?.name ?? "",
+        view: {
+          category,
+          ...breakdown(money, { count: counts.get(key) ?? 0, total }, refunds),
+          ...profitView(own, money, showCost),
+        },
+      };
+    })
   );
 }
 
 export async function getSalesReport(actor: ShiftActor, query: SalesReportQuery) {
-  return withSalesScope(actor, query, async (scope) => {
+  return withSalesScope(actor, query, async (scope, showCost) => {
     const [{ currency, money }, sales, returns, items] = await Promise.all([
       currencyOf(actor.organizationId),
       sumSales(scope),
@@ -474,7 +522,7 @@ export async function getSalesReport(actor: ShiftActor, query: SalesReportQuery)
       to: scope.to,
       currency,
       generatedAt: new Date(),
-      figures: figuresView(sales, returns, money),
+      figures: figuresView(sales, returns, items, money, showCost),
       byPaymentMethod: paymentMethodsView(sales, returns, money),
       byDay: daysBetween(scope.from, scope.to).map((date) => ({
         date,
@@ -483,7 +531,7 @@ export async function getSalesReport(actor: ShiftActor, query: SalesReportQuery)
       byHour: hoursView(sales, money),
       byStore: storesView(scope.stores, sales, returns, money),
       byCashier: cashiersView(sales, returns, money),
-      byCategory: await categoriesView(scope, items, categories, money),
+      byCategory: await categoriesView(scope, items, categories, money, showCost),
       returnsByReason: [...returns.reasons]
         .sort((a, b) => b.total - a.total || a._id.localeCompare(b._id))
         .map((row) => ({ reason: row._id, ...countTotal(money, row) })),
@@ -495,22 +543,42 @@ export async function getSalesReport(actor: ShiftActor, query: SalesReportQuery)
       itemCount: items.length,
       topItems: sortItems(items)
         .slice(0, SALES_REPORT_TOP_ITEMS)
-        .map((item) => itemView(item, categories, money)),
+        .map((item) => itemView(item, categories, money, showCost)),
     };
   });
 }
 
+/** The items matching `search` and `categoryId`. */
+async function filterItems(organizationId: mongoose.Types.ObjectId, items: ItemSums[], query: SalesReportItemsQuery) {
+  const term = query.search?.toLowerCase();
+  let matching = term
+    ? items.filter((item) => item.name.toLowerCase().includes(term) || (item.sku?.toLowerCase().includes(term) ?? false))
+    : items;
+  if (query.categoryId) {
+    const wanted = query.categoryId.toLowerCase();
+    const categories = await categoriesOfProducts(organizationId, matching.map((item) => item.productId));
+    matching = matching.filter((item) => {
+      const category = categories.get(item.productId);
+      if (wanted === "none") return !category;
+      // Categories are at most two levels deep, so the parent is the only ancestor.
+      return category?.id === wanted || (query.includeSubcategories !== "false" && category?.parentId === wanted);
+    });
+  }
+  return matching;
+}
+
 export async function listSalesReportItems(actor: ShiftActor, query: SalesReportItemsQuery) {
   const { page = 1, limit = REPORT_ITEMS_DEFAULT_LIMIT } = query;
-  return withSalesScope(actor, query, async (scope) => {
-    const [{ currency, money }, items] = await Promise.all([currencyOf(actor.organizationId), sumItems(scope)]);
+  return withSalesScope(actor, query, async (scope, showCost) => {
+    const [{ currency, money }, all] = await Promise.all([currencyOf(actor.organizationId), sumItems(scope)]);
+    const items = await filterItems(scope.organizationId, all, query);
     const rows = sortItems(items, query.sort, query.order).slice((page - 1) * limit, page * limit);
     const categories = await categoriesOfProducts(scope.organizationId, rows.map((item) => item.productId));
     return {
       from: scope.from,
       to: scope.to,
       currency,
-      items: rows.map((item) => itemView(item, categories, money)),
+      items: rows.map((item) => itemView(item, categories, money, showCost)),
       pagination: buildPaginationMeta(page, limit, items.length),
     };
   });

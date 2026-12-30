@@ -43,9 +43,13 @@ describe("OpenAPI document", () => {
     );
     expect(props("SalesReport")).not.toContain("items");
     expect(props("ReportCashierRow")).toEqual(expect.arrayContaining(["discounts", "returns", "voids", "refunds", "netSales"]));
-    expect(props("ReportCategoryRow")).toEqual(["category", "count", "total", "refunds", "netSales"]);
+    expect(props("ReportCategoryRow")).toEqual(["category", "count", "total", "refunds", "netSales", "cost", "grossProfit", "uncostedSales"]);
     expect(props("ReportReturnReason")).toEqual(["reason", "count", "total"]);
     expect(props("ReportDiscountedSales")).toEqual(["count", "total", "discounts"]);
+    for (const name of ["ReportFigures", "ReportItem"]) {
+      expect(props(name)).toEqual(expect.arrayContaining(["cost", "grossProfit", "uncostedSales"]));
+    }
+    expect(props("ReportReturnTotal")).toEqual(["count", "total", "units"]);
     expect(props("ReportItem")).toContain("category");
     expect(props("SalesReportItemsData")).toEqual(expect.arrayContaining(["items", "pagination"]));
     expect(props("VatRegistration")).toEqual(

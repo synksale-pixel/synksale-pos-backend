@@ -52,6 +52,11 @@ export interface ISaleLine {
   taxMinor: number;
   taxComponents: ISaleTaxComponent[];
   totalMinor: number;
+  /**
+   * What the goods cost (VAT-exclusive), for the profit figures in reports; null when not known.
+   * Never in a sale's response: cashiers must not see it. Absent until `migrate:sale-costs`.
+   */
+  costMinor?: number | null;
   /** Stock at the store right after this line; null for untracked items. */
   stockAfterMilli: number | null;
   note: string | null;
@@ -183,6 +188,7 @@ const lineSchema = new Schema<ISaleLine>({
     default: [],
   },
   totalMinor: int,
+  costMinor: { type: Number, default: null },
   stockAfterMilli: { type: Number, default: null },
   note: nullableText,
   returnedQuantityMilli: { type: Number, default: 0 },

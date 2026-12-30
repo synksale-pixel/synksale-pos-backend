@@ -51,6 +51,7 @@ import {
   autoRefunds,
   expectedRefund,
   loyaltyReturn,
+  returnLineCost,
   returnLineFigures,
   returnTaxBreakdown,
   ReturnLineFigures,
@@ -210,6 +211,8 @@ interface PlannedLine {
   index: number;
   quantityMilli: number;
   restock: boolean;
+  /** The cost taken back off the sale; null when not known. */
+  costMinor: number | null;
   figures: ReturnLineFigures;
 }
 
@@ -271,6 +274,7 @@ export async function createSaleReturn(
       quantityMilli,
       // Only items whose sale took stock go back on the shelf.
       restock: wanted.restock !== false && line.stockAfterMilli !== null && line.stockAfterMilli !== undefined,
+      costMinor: returnLineCost(line, returnedBefore, quantityMilli, wanted.restock !== false),
       figures: returnLineFigures(
         {
           quantityMilli: line.quantityMilli,
@@ -418,6 +422,7 @@ export async function voidSale(actor: ShiftActor, storeId: string, saleId: strin
     index,
     quantityMilli: line.quantityMilli,
     restock: line.stockAfterMilli !== null && line.stockAfterMilli !== undefined,
+    costMinor: returnLineCost(line, 0, line.quantityMilli, true),
     figures: returnLineFigures(
       { quantityMilli: line.quantityMilli, totalMinor: line.totalMinor, taxMinor: line.taxMinor, taxComponents: line.taxComponents, taxRate: line.taxRate },
       0,
@@ -692,6 +697,7 @@ async function writeCreditNote(c: CreditNote) {
           taxMinor: p.figures.taxMinor,
           taxComponents: p.figures.taxComponents,
           totalMinor: p.figures.totalMinor,
+          costMinor: p.costMinor,
           restocked: p.restock,
         })),
         totals: {
