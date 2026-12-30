@@ -39,6 +39,11 @@ export interface ISaleReturnLine {
   taxMinor: number;
   taxComponents: ISaleTaxComponent[];
   totalMinor: number;
+  /**
+   * The cost taken back off the sale's: 0 when the goods were not kept (still a cost), null when
+   * the sale line's cost is not known. Absent until `migrate:sale-costs`.
+   */
+  costMinor?: number | null;
   restocked: boolean;
 }
 
@@ -117,6 +122,7 @@ const lineSchema = new Schema<ISaleReturnLine>({
     default: [],
   },
   totalMinor: int,
+  costMinor: { type: Number, default: null },
   restocked: { type: Boolean, default: false },
 });
 

@@ -2975,6 +2975,20 @@ const ReportCountTotalSchema = z
   .object({ count: z.number().int().openapi({ example: 2 }), total: money("8.800", "VAT included, before cash rounding.") })
   .openapi("ReportCountTotal");
 
+const profitFigures = {
+  cost: money("70.000", "What the goods cost, VAT-exclusive, less the cost of goods returned: the store's average cost when sold, or the item's cost price when the stock has none or is not tracked. Returned goods that were not put back (`restock: false`) stay a cost. null without `inventory:read` at every store covered, or when no item here has a known cost.").nullable(),
+  grossProfit: money("36.000", "Net sales before VAT of the items with a known cost, less `cost`. null when `cost` is.").nullable(),
+  uncostedSales: money("2.000", "Net sales before VAT of sale lines whose cost is not known; left out of `grossProfit`. Above zero, show the profit as incomplete. null without the permission.").nullable(),
+};
+
+const ReportReturnTotalSchema = z
+  .object({
+    count: z.number().int().openapi({ example: 2 }),
+    total: money("8.800", "VAT included, before cash rounding."),
+    units: z.number().openapi({ description: "Sum of the quantities that came back.", example: 3 }),
+  })
+  .openapi("ReportReturnTotal");
+
 const ReportFiguresSchema = z
   .object({
     sales: z.object({
@@ -2987,11 +3001,12 @@ const ReportFiguresSchema = z
       average: money("3.143", "total ÷ count, rounded half up. \"0.000\" with no sales."),
       units: z.number().openapi({ description: "Sum of the lines' quantities. Decimal with weighed items.", example: 97 }),
     }),
-    returns: ReportCountTotalSchema.openapi({ description: "Returns processed in the period, whenever the sale was made." }),
-    voids: ReportCountTotalSchema.openapi({ example: { count: 1, total: "4.400" }, description: "Voids processed in the period. The voided sale stays in `sales`, so the two cancel out in `netSales`." }),
+    returns: ReportReturnTotalSchema.openapi({ description: "Returns processed in the period, whenever the sale was made. Net units = sales.units − returns.units − voids.units." }),
+    voids: ReportReturnTotalSchema.openapi({ example: { count: 1, total: "4.400", units: 2 }, description: "Voids processed in the period. The voided sale stays in `sales`, so the two cancel out in `netSales`." }),
     netSales: money("118.800", "sales.total − returns.total − voids.total, VAT included. The headline figure, defined as on the shift and its report."),
     netTax: money("10.800", "sales.tax − the VAT on the returns and voids."),
-    netExcludingTax: money("108.000", "netSales − netTax."),
+    netExcludingTax: money("108.000", "netSales − netTax. Equals grossProfit + cost + uncostedSales."),
+    ...profitFigures,
     cashRounding: money("0.000", "Cash rounding on sales less that on refunds, signed. netSales + cashRounding equals the sum of `byPaymentMethod[].net`."),
   })
   .openapi("ReportFigures");
@@ -3076,6 +3091,7 @@ const ReportItemSchema = z
     returnedQuantity: z.number().openapi({ description: "Returned or voided in the period.", example: 1 }),
     total: money("124.000", "Sold: the lines' totals after discounts, VAT included."),
     net: money("120.000", "total − what was credited back for the item."),
+    ...profitFigures,
   })
   .openapi("ReportItem");
 
@@ -3125,6 +3141,7 @@ const ReportCategoryRowSchema = z
     total: money("54.000", "The category's sale lines, after discounts and loyalty, VAT included. The rows add up to `figures.sales.total`."),
     refunds: money("4.400", "What returns and voids credited back for its items."),
     netSales: money("49.600", "total − refunds. The rows add up to `figures.netSales`."),
+    ...profitFigures,
   })
   .openapi("ReportCategoryRow");
 
@@ -3172,7 +3189,7 @@ export const SalesReportSchema = z
       .openapi("ReportDiscountedSales", {
         description: "Undiscounted sales are `figures.sales` minus these, for comparing the two baskets.",
       }),
-    itemCount: z.number().int().openapi({ description: "Different items sold or returned in the period: the `total` of GET /reports/sales/items.", example: 180 }),
+    itemCount: z.number().int().openapi({ description: "Different items sold or returned in the period: the `total` of GET /reports/sales/items without `search` or `categoryId`.", example: 180 }),
     topItems: z.array(ReportItemSchema).openapi({
       description: "Up to 10, highest `net` first. Every item, paged and sortable: GET /reports/sales/items.",
     }),
@@ -3186,7 +3203,7 @@ export const SalesReportItemsDataSchema = z
     from: z.string().openapi({ example: "2026-12-01" }),
     to: z.string().openapi({ example: "2026-12-16" }),
     currency: reportCurrency,
-    items: z.array(ReportItemSchema).openapi({ description: "Every item sold or returned in the period, in the order asked." }),
+    items: z.array(ReportItemSchema).openapi({ description: "Every item sold or returned in the period that matches the filters, in the order asked." }),
     pagination: PaginationSchema,
   })
   .openapi("SalesReportItemsData");

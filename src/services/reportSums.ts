@@ -30,14 +30,20 @@ export interface ReportScope {
   from: string;
   to: string;
   cashierId?: ObjectId;
+  /** Documents paid (sales) or refunded (credit notes) wholly or partly by this method. */
+  paymentMethod?: SalePaymentMethod;
 }
 
-const matchScope = (scope: ReportScope, extra: Record<string, unknown> = {}): PipelineStage.Match => ({
+/** Which documents a pipeline reads: a sale's tenders are `payments`, a credit note's `refunds`. */
+type Source = "sales" | "creditNotes";
+
+const matchScope = (scope: ReportScope, source: Source, extra: Record<string, unknown> = {}): PipelineStage.Match => ({
   $match: {
     organizationId: scope.organizationId,
     storeId: { $in: scope.stores.map((store) => store._id) },
     date: { $gte: scope.from, $lte: scope.to },
     ...(scope.cashierId ? { cashierId: scope.cashierId } : {}),
+    ...(scope.paymentMethod ? { [source === "sales" ? "payments.method" : "refunds.method"]: scope.paymentMethod } : {}),
     ...extra,
   },
 });
@@ -97,7 +103,7 @@ function localHour(stores: ReportStore[]) {
 export async function sumSales(scope: ReportScope): Promise<SalesSums> {
   const countTotal = { count: { $sum: 1 }, total: { $sum: "$total" } };
   const [result] = await Sale.aggregate<SalesSums>([
-    matchScope(scope),
+    matchScope(scope, "sales"),
     {
       $project: {
         storeId: 1,
@@ -153,7 +159,7 @@ export async function sumSales(scope: ReportScope): Promise<SalesSums> {
 }
 
 export interface ReturnSums {
-  kinds: ({ _id: "return" | "void"; tax: number; rounding: number } & CountTotal)[];
+  kinds: ({ _id: "return" | "void"; tax: number; rounding: number; units: number } & CountTotal)[];
   methods: { _id: SalePaymentMethod; amount: number }[];
   days: { _id: string; total: number }[];
   stores: { _id: ObjectId; total: number }[];
@@ -166,8 +172,8 @@ export async function sumReturns(scope: ReportScope): Promise<ReturnSums> {
   const total = { $sum: "$totals.totalMinor" };
   const countTotal = { count: { $sum: 1 }, total };
   const [result] = await SaleReturn.aggregate<ReturnSums>([
-    matchScope(scope),
-    { $project: { storeId: 1, cashierId: 1, cashierName: 1, createdAt: 1, date: 1, kind: 1, reason: 1, refunds: 1, totals: 1 } },
+    matchScope(scope, "creditNotes"),
+    { $project: { storeId: 1, cashierId: 1, cashierName: 1, createdAt: 1, date: 1, kind: 1, reason: 1, refunds: 1, totals: 1, units: { $sum: "$lines.quantityMilli" } } },
     {
       $facet: {
         kinds: [
@@ -177,6 +183,7 @@ export async function sumReturns(scope: ReportScope): Promise<ReturnSums> {
               ...countTotal,
               tax: { $sum: "$totals.taxMinor" },
               rounding: { $sum: "$totals.roundingAdjustmentMinor" },
+              units: { $sum: "$units" },
             },
           },
         ],
@@ -206,6 +213,13 @@ export interface ItemSums {
   returnedMilli: number;
   totalMinor: number;
   refundedMinor: number;
+  /** Net of credit notes, and only from lines whose cost is known: what they cost, and their value before VAT. */
+  costMinor: number;
+  costedMinor: number;
+  /** Net value before VAT of the lines whose cost is not known. */
+  uncostedMinor: number;
+  /** Whether any line's cost is known. */
+  hasCost: boolean;
 }
 
 interface ItemRow {
@@ -213,6 +227,10 @@ interface ItemRow {
   item: { name: string; sku: string | null; productId: ObjectId };
   quantity: number;
   total: number;
+  cost: number;
+  costed: number;
+  uncosted: number;
+  costedLines: number;
 }
 
 /**
@@ -220,8 +238,10 @@ interface ItemRow {
  * collections are merged, sorted and paged in memory.
  */
 export async function sumItems(scope: ReportScope): Promise<ItemSums[]> {
-  const pipeline = (): PipelineStage[] => [
-    matchScope(scope),
+  const costKnown = { $ne: [{ $ifNull: ["$lines.costMinor", null] }, null] };
+  const beforeVat = { $subtract: ["$lines.totalMinor", "$lines.taxMinor"] };
+  const pipeline = (source: Source): PipelineStage[] => [
+    matchScope(scope, source),
     {
       $project: {
         createdAt: 1,
@@ -231,6 +251,8 @@ export async function sumItems(scope: ReportScope): Promise<ItemSums[]> {
         "lines.sku": 1,
         "lines.quantityMilli": 1,
         "lines.totalMinor": 1,
+        "lines.taxMinor": 1,
+        "lines.costMinor": 1,
       },
     },
     { $unwind: "$lines" },
@@ -240,10 +262,14 @@ export async function sumItems(scope: ReportScope): Promise<ItemSums[]> {
         item: latest({ name: "$lines.name", sku: "$lines.sku", productId: "$lines.productId" }),
         quantity: { $sum: "$lines.quantityMilli" },
         total: { $sum: "$lines.totalMinor" },
+        cost: { $sum: "$lines.costMinor" },
+        costed: { $sum: { $cond: [costKnown, beforeVat, 0] } },
+        uncosted: { $sum: { $cond: [costKnown, 0, beforeVat] } },
+        costedLines: { $sum: { $cond: [costKnown, 1, 0] } },
       },
     },
   ];
-  const [sold, returned] = await Promise.all([Sale.aggregate<ItemRow>(pipeline()), SaleReturn.aggregate<ItemRow>(pipeline())]);
+  const [sold, returned] = await Promise.all([Sale.aggregate<ItemRow>(pipeline("sales")), SaleReturn.aggregate<ItemRow>(pipeline("creditNotes"))]);
 
   const items = new Map<string, ItemSums>();
   const itemOf = ({ _id, item }: ItemRow) => {
@@ -259,13 +285,31 @@ export async function sumItems(scope: ReportScope): Promise<ItemSums[]> {
         returnedMilli: 0,
         totalMinor: 0,
         refundedMinor: 0,
+        costMinor: 0,
+        costedMinor: 0,
+        uncostedMinor: 0,
+        hasCost: false,
       };
       items.set(variantId, entry);
     }
     return entry;
   };
-  for (const row of sold) Object.assign(itemOf(row), { quantityMilli: row.quantity, totalMinor: row.total });
-  for (const row of returned) Object.assign(itemOf(row), { returnedMilli: row.quantity, refundedMinor: row.total });
+  const addCost = (entry: ItemSums, row: ItemRow, sign: 1 | -1) => {
+    entry.costMinor += sign * row.cost;
+    entry.costedMinor += sign * row.costed;
+    entry.uncostedMinor += sign * row.uncosted;
+    entry.hasCost ||= row.costedLines > 0;
+  };
+  for (const row of sold) {
+    const entry = itemOf(row);
+    Object.assign(entry, { quantityMilli: row.quantity, totalMinor: row.total });
+    addCost(entry, row, 1);
+  }
+  for (const row of returned) {
+    const entry = itemOf(row);
+    Object.assign(entry, { returnedMilli: row.quantity, refundedMinor: row.total });
+    addCost(entry, row, -1);
+  }
   return [...items.values()];
 }
 
@@ -314,7 +358,7 @@ export async function countSalesByCategory(scope: ReportScope, categories: Map<s
   // $indexOfArray gives -1 for a product not in the table, and $arrayElemAt -1 is the last one: "".
   const keys = [...entries.map(([, category]) => category.id), ""];
   const rows = await Sale.aggregate<{ _id: string; count: number }>([
-    matchScope(scope),
+    matchScope(scope, "sales"),
     {
       $project: {
         category: {
@@ -357,7 +401,7 @@ export interface TaxLineSums {
 
 type TaxLineKey = Pick<TaxLineSums, "trn" | "taxPreference" | "name" | "rate" | "hsnOrSac" | "unit">;
 
-async function taxLines(model: "sales" | "creditNotes", scope: ReportScope, byHsn: boolean): Promise<TaxLineSums[]> {
+async function taxLines(model: Source, scope: ReportScope, byHsn: boolean): Promise<TaxLineSums[]> {
   const _id = {
     trn: "$seller.taxRegistrationNumber",
     taxPreference: "$lines.taxPreference",
@@ -368,7 +412,7 @@ async function taxLines(model: "sales" | "creditNotes", scope: ReportScope, byHs
   };
   const pipeline: PipelineStage[] = [
     // Plain receipts come from stores with no tax number.
-    matchScope(scope, { invoiceType: { $ne: "plain" } }),
+    matchScope(scope, model, { invoiceType: { $ne: "plain" } }),
     { $project: { "seller.taxRegistrationNumber": 1, lines: 1 } },
     { $unwind: "$lines" },
     {
@@ -427,8 +471,8 @@ export interface TaxDocumentSums {
 
 /** Invoices and credit notes per tax number (as printed on them), type and store. */
 export async function sumTaxDocuments(scope: ReportScope) {
-  const pipeline = (): PipelineStage[] => [
-    matchScope(scope),
+  const pipeline = (source: Source): PipelineStage[] => [
+    matchScope(scope, source),
     {
       $group: {
         _id: { trn: { $ifNull: ["$seller.taxRegistrationNumber", null] }, invoiceType: "$invoiceType", storeId: "$storeId" },
@@ -441,8 +485,8 @@ export async function sumTaxDocuments(scope: ReportScope) {
     },
   ];
   const [sales, creditNotes] = await Promise.all([
-    Sale.aggregate<TaxDocumentSums>(pipeline()),
-    SaleReturn.aggregate<TaxDocumentSums>(pipeline()),
+    Sale.aggregate<TaxDocumentSums>(pipeline("sales")),
+    SaleReturn.aggregate<TaxDocumentSums>(pipeline("creditNotes")),
   ]);
   return { sales, creditNotes };
 }

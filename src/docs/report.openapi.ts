@@ -21,6 +21,7 @@ const HOW_COUNTED = [
   "- A sale is on the local day it was rung up. A return or void is on the day it was processed, whenever the sale was made, so a past day does not change when an item comes back later.",
   "- Voids are shown on their own. The voided sale stays in `sales` and its void is taken off again, as on shifts and shift reports.",
   "- Totals include VAT and leave out cash rounding, which has its own figure.",
+  "- `cost`, `grossProfit` and `uncostedSales` need `inventory:read` at every store covered; otherwise they are null.",
   "- Summed on request from the saved documents; nothing is stored.",
 ].join("\n");
 
@@ -81,9 +82,9 @@ registry.registerPath({
   tags,
   summary: "List every item of the sales report, paged",
   description: [
-    "**Who:** as `GET /reports/sales`, with the same filters, so the rows add up to that report.",
+    "**Who:** as `GET /reports/sales`, with the same filters, so the rows add up to that report. `search` and `categoryId` narrow the list further.",
     "",
-    "For the By Product tab, its CSV export (page through with `limit=500`) and Analytics (ABC / Pareto split, stock cover). Every item sold or returned in the period, with the same figures as `topItems`. `pagination.total` equals the report's `itemCount`.",
+    "For the By Product tab, its CSV export (page through with `limit=500`) and Analytics (ABC / Pareto split, stock cover). Every item sold or returned in the period, with the same figures as `topItems`. Without `search` or `categoryId`, `pagination.total` equals the report's `itemCount`.",
     "",
     "Unlike the lists, a bad `page`, `limit`, `sort` or `order` is `400`.",
     "",

@@ -63,6 +63,22 @@ export function returnLineFigures(line: SaleLineFigures, returnedBeforeMilli: nu
   return { taxableMinor: totalMinor - taxMinor, taxMinor, totalMinor, taxComponents };
 }
 
+/**
+ * The cost taken back off a sale line for `quantityMilli` more returned, on the running quantity
+ * like the refund. 0 when the goods were not kept; null when the line's cost is not known.
+ */
+export function returnLineCost(
+  line: { quantityMilli: number; costMinor?: number | null },
+  returnedBeforeMilli: number,
+  quantityMilli: number,
+  goodsBack: boolean
+): number | null {
+  if (line.costMinor === null || line.costMinor === undefined) return null;
+  if (!goodsBack) return 0;
+  const after = returnedBeforeMilli + quantityMilli;
+  return shareOf(line.costMinor, after, line.quantityMilli) - shareOf(line.costMinor, returnedBeforeMilli, line.quantityMilli);
+}
+
 /** VAT given back per rate, per component when a rate has several (India), as on the sale. */
 export function returnTaxBreakdown(lines: { taxRate: { name: string; rate: number } | null; figures: ReturnLineFigures }[]) {
   const breakdown = new Map<string, { name: string; rate: number; taxableMinor: number; amountMinor: number }>();
